@@ -6,12 +6,26 @@ import {
   CommandEnvelopeSchema,
   type DomainEvent,
   DomainEventSchema,
+  PendingRollRequestSchema,
+  type RollMode,
   type ViewerContext,
   applyCommandToState,
   createEmptyCampaignState,
   projectCampaignForViewer,
   projectEventForViewer,
 } from '@aigm/domain';
+import {
+  type ActiveBuff,
+  type ComputedCharacterSheet,
+  recomputeCharacterSheet,
+  resolveAttack,
+  resolveConcentrationCheck,
+  resolveGraveTouch,
+  resolveSavingThrow,
+  resolveSkillCheck,
+  resolveSpellCast,
+  submitPhysicalRoll,
+} from '@aigm/rules-pf1e';
 import type { PorImportBundle } from '@aigm/rules-pf1e/por';
 import type { CampaignDbHandle } from '../db/sqlite.js';
 
@@ -333,6 +347,296 @@ export class CommandEngine {
     return projectCampaignForViewer(state, viewer);
   }
 
+  getActorComputedSheet(
+    campaignId: string,
+    actorId: string,
+    viewer: ViewerContext,
+    buffs: readonly ActiveBuff[] = [],
+  ): ComputedCharacterSheet {
+    const visibleState = this.getCampaignState(campaignId, viewer);
+    const actor = visibleState.actors[actorId];
+    if (!actor) {
+      throw new Error(`Actor not found or not visible: ${actorId}`);
+    }
+    const items = Object.values(visibleState.items);
+    const containers = Object.values(visibleState.containers);
+    const controlledUndead = Object.values(visibleState.actors).filter(
+      (a) => a.kind === 'undead' && a.ownerActorId === actor.id,
+    );
+    return recomputeCharacterSheet(actor, {
+      items,
+      containers,
+      buffs,
+      controlledUndead,
+    });
+  }
+
+  /**
+   * Deterministic PF1e Command Pre-Resolution:
+   * Evaluates `rules.*` commands using `@aigm/rules-pf1e` against the authoritative
+   * state snapshot so every committed DomainEvent carries verifiable math breakdowns
+   * and roll receipts.
+   */
+  private hydrateDeterministicRulesCommand(
+    state: CampaignState,
+    command: CommandEnvelope,
+  ): CommandEnvelope {
+    if (!command.type.startsWith('rules.')) {
+      return command;
+    }
+
+    const p = command.payload;
+    const rollInput = {
+      mode: (p.rollMode as RollMode | undefined) ?? undefined,
+      seed:
+        typeof p.seed === 'string' && p.seed.length > 0
+          ? p.seed
+          : `${command.campaignId}:${command.opId}`,
+      physicalFaces: Array.isArray(p.physicalFaces) ? (p.physicalFaces as number[]) : undefined,
+      requestId: typeof p.requestId === 'string' ? p.requestId : `req-${command.opId}`,
+      campaignId: command.campaignId,
+    };
+
+    const items = Object.values(state.items);
+    const containers = Object.values(state.containers);
+    const buffs = Array.isArray(p.buffs) ? (p.buffs as ActiveBuff[]) : [];
+
+    switch (command.type) {
+      case 'rules.resolve_check': {
+        const actorId = String(p.actorId ?? '');
+        const actor = state.actors[actorId];
+        if (!actor) throw new Error(`Actor not found: ${actorId}`);
+        const checkKind = String(p.checkKind ?? 'skill') as 'skill' | 'save' | 'concentration';
+
+        if (checkKind === 'save') {
+          const saveType = String(p.saveType ?? 'will') as 'fort' | 'ref' | 'will';
+          const dc = Number(p.dc ?? 10);
+          const res = resolveSavingThrow({ actor, saveType, dc, buffs, roll: rollInput });
+          return {
+            ...command,
+            payload: {
+              ...p,
+              actorId,
+              checkKind,
+              saveType,
+              dc,
+              label: `${actor.name}: ${saveType.toUpperCase()} save (DC ${dc})`,
+              succeeded: res.succeeded,
+              breakdown: res.breakdown as unknown as Record<string, unknown>,
+              rollReceipt: res.rollReceipt as unknown as Record<string, unknown> | undefined,
+              pendingRollRequest: res.pendingRollRequest as unknown as
+                | Record<string, unknown>
+                | undefined,
+            },
+          };
+        }
+
+        if (checkKind === 'concentration') {
+          const dc = Number(p.dc ?? 15);
+          const reason = typeof p.reason === 'string' ? p.reason : 'Spellcasting';
+          const res = resolveConcentrationCheck({
+            actor,
+            dc,
+            reason,
+            castingDefensively: Boolean(p.castingDefensively),
+            buffs,
+            roll: rollInput,
+          });
+          return {
+            ...command,
+            payload: {
+              ...p,
+              actorId,
+              checkKind,
+              dc,
+              reason,
+              label: `${actor.name}: Concentration (${reason}, DC ${dc})`,
+              succeeded: res.succeeded,
+              breakdown: res.breakdown as unknown as Record<string, unknown>,
+              rollReceipt: res.rollReceipt as unknown as Record<string, unknown> | undefined,
+              pendingRollRequest: res.pendingRollRequest as unknown as
+                | Record<string, unknown>
+                | undefined,
+            },
+          };
+        }
+
+        const skillName = String(p.skillName ?? 'Perception');
+        const dc = typeof p.dc === 'number' ? p.dc : null;
+        const res = resolveSkillCheck({
+          actor,
+          skillName,
+          dc,
+          items,
+          containers,
+          buffs,
+          roll: rollInput,
+        });
+        return {
+          ...command,
+          payload: {
+            ...p,
+            actorId,
+            checkKind: 'skill',
+            skillName,
+            dc,
+            label: `${actor.name}: ${skillName}${dc !== null ? ` (DC ${dc})` : ''}`,
+            succeeded: res.succeeded,
+            breakdown: res.breakdown as unknown as Record<string, unknown>,
+            rollReceipt: res.rollReceipt as unknown as Record<string, unknown> | undefined,
+            pendingRollRequest: res.pendingRollRequest as unknown as
+              | Record<string, unknown>
+              | undefined,
+          },
+        };
+      }
+
+      case 'rules.resolve_attack': {
+        const attackerId = String(p.attackerId ?? '');
+        const targetId = String(p.targetId ?? '');
+        const attacker = state.actors[attackerId];
+        if (!attacker) throw new Error(`Attacker not found: ${attackerId}`);
+        const target = state.actors[targetId];
+        if (!target) throw new Error(`Target not found: ${targetId}`);
+
+        const targetBuffs = Array.isArray(p.targetBuffs) ? (p.targetBuffs as ActiveBuff[]) : [];
+        const res = resolveAttack({
+          attacker,
+          target,
+          attackId: typeof p.attackId === 'string' ? p.attackId : undefined,
+          attackName: typeof p.attackName === 'string' ? p.attackName : undefined,
+          attackKind: p.attackKind as 'melee' | 'ranged' | 'special' | undefined,
+          touchAttack: Boolean(p.touchAttack),
+          targetFlatFooted: Boolean(p.targetFlatFooted),
+          flanking: Boolean(p.flanking),
+          coverAcBonus: typeof p.coverAcBonus === 'number' ? p.coverAcBonus : 0,
+          attackerBuffs: buffs,
+          targetBuffs,
+          damageFormulaOverride:
+            typeof p.damageFormulaOverride === 'string' ? p.damageFormulaOverride : undefined,
+          roll: rollInput,
+          damageSeed: typeof p.damageSeed === 'string' ? p.damageSeed : `${rollInput.seed}:damage`,
+        });
+
+        return {
+          ...command,
+          payload: {
+            ...p,
+            attackerId,
+            targetId,
+            attackName: res.attackName,
+            attackKind: res.attackKind,
+            targetAc: res.targetAc,
+            hit: res.hit,
+            criticalThreat: res.criticalThreat,
+            totalDamage: res.totalDamage,
+            attackBreakdown: res.attackBreakdown as unknown as Record<string, unknown>,
+            rollReceipt: res.rollReceipt as unknown as Record<string, unknown> | undefined,
+            damageReceipt: res.damageReceipt as unknown as Record<string, unknown> | undefined,
+            pendingRollRequest: res.pendingRollRequest as unknown as
+              | Record<string, unknown>
+              | undefined,
+          },
+        };
+      }
+
+      case 'rules.cast_spell': {
+        const casterId = String(p.casterId ?? '');
+        const caster = state.actors[casterId];
+        if (!caster) throw new Error(`Caster not found: ${casterId}`);
+        const spellName = String(p.spellName ?? '');
+        const res = resolveSpellCast({
+          caster,
+          spellName,
+          spellLevel: typeof p.spellLevel === 'number' ? p.spellLevel : undefined,
+          school: typeof p.school === 'string' ? p.school : undefined,
+          useArcaneBond: Boolean(p.useArcaneBond),
+          wearingArcaneBondItem:
+            typeof p.wearingArcaneBondItem === 'boolean' ? p.wearingArcaneBondItem : undefined,
+          items,
+          buffs,
+          roll: rollInput,
+        });
+
+        return {
+          ...command,
+          payload: {
+            ...p,
+            casterId,
+            spellName: res.spellName,
+            spellLevel: res.spellLevel,
+            school: res.school,
+            saveDc: res.saveDc,
+            isOppositionSchool: res.isOppositionSchool,
+            slotsRequired: res.slotsRequired,
+            useArcaneBond: res.usedArcaneBond,
+            castSucceeded: res.castSucceeded,
+            failureReason: res.failureReason,
+            saveDcBreakdown: res.saveDcBreakdown as unknown as Record<string, unknown>,
+            arcaneBondConcentrationCheck: res.arcaneBondConcentrationCheck as unknown as
+              | Record<string, unknown>
+              | undefined,
+            resourceDeltas: [...res.resourceDeltas],
+          },
+        };
+      }
+
+      case 'rules.grave_touch': {
+        const casterId = String(p.casterId ?? '');
+        const targetId = String(p.targetId ?? '');
+        const caster = state.actors[casterId];
+        if (!caster) throw new Error(`Caster not found: ${casterId}`);
+        const target = state.actors[targetId];
+        if (!target) throw new Error(`Target not found: ${targetId}`);
+
+        const targetBuffs = Array.isArray(p.targetBuffs) ? (p.targetBuffs as ActiveBuff[]) : [];
+        const res = resolveGraveTouch({
+          caster,
+          target,
+          conditionId: `cond-gt-${command.opId}`,
+          casterBuffs: buffs,
+          targetBuffs,
+          roll: rollInput,
+        });
+
+        return {
+          ...command,
+          payload: {
+            ...p,
+            casterId,
+            targetId,
+            resourceId: res.resourceId,
+            usesBefore: res.usesBefore,
+            usesAfter: res.usesAfter,
+            maxUses: res.maxUses,
+            touchAttack: res.touchAttack as unknown as Record<string, unknown>,
+            appliedCondition: res.appliedCondition,
+            escalatedToFrightened: res.escalatedToFrightened,
+            nextTargetConditions: res.nextTargetConditions,
+          },
+        };
+      }
+
+      case 'rules.submit_physical_roll': {
+        const req = PendingRollRequestSchema.parse(p.request);
+        const rawFaces = Array.isArray(p.rawFaces) ? (p.rawFaces as number[]) : [];
+        const receipt = submitPhysicalRoll(req, rawFaces);
+        return {
+          ...command,
+          payload: {
+            ...p,
+            request: req as unknown as Record<string, unknown>,
+            rawFaces,
+            receipt: receipt as unknown as Record<string, unknown>,
+          },
+        };
+      }
+
+      default:
+        return command;
+    }
+  }
+
   dispatch(rawCommand: CommandEnvelope): DispatchReceipt {
     const command = CommandEnvelopeSchema.parse(rawCommand);
     const db = this.handle.sqlite;
@@ -383,9 +687,10 @@ export class CommandEngine {
       const nowIso = new Date().toISOString();
       const eventId = `evt-${randomUUID().slice(0, 12)}`;
 
+      const hydratedCommand = this.hydrateDeterministicRulesCommand(state, command);
       const { nextState, event } = applyCommandToState({
         state,
-        command,
+        command: hydratedCommand,
         nextSeq,
         eventId,
         nowIso,

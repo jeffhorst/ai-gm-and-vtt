@@ -283,6 +283,32 @@ CREATE TABLE IF NOT EXISTS audit_log (
 
 CREATE INDEX IF NOT EXISTS idx_domain_events_campaign_seq ON domain_events(campaign_id, seq);
 CREATE INDEX IF NOT EXISTS idx_audit_log_campaign ON audit_log(campaign_id, id);
+
+CREATE TABLE IF NOT EXISTS custom_compendium_entries (
+  slug TEXT PRIMARY KEY NOT NULL,
+  title TEXT NOT NULL,
+  category TEXT NOT NULL,
+  subcategory TEXT NOT NULL DEFAULT '',
+  summary TEXT NOT NULL DEFAULT '',
+  content_html TEXT NOT NULL DEFAULT '',
+  structured_json TEXT NOT NULL DEFAULT '{}',
+  source_book TEXT NOT NULL DEFAULT 'Homebrew',
+  publisher TEXT NOT NULL DEFAULT 'Custom',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS compendium_parsed_cache (
+  slug TEXT PRIMARY KEY NOT NULL,
+  parser_version TEXT NOT NULL,
+  source_updated_at TEXT NOT NULL,
+  clean_html TEXT NOT NULL,
+  clean_text TEXT NOT NULL,
+  parsed_json TEXT NOT NULL,
+  cached_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_custom_compendium_category ON custom_compendium_entries(category);
 `;
 
 export function openCampaignDb(dbPath: string): CampaignDbHandle {
@@ -313,7 +339,7 @@ export function openCampaignDb(dbPath: string): CampaignDbHandle {
   sqlite
     .prepare(
       `INSERT INTO _schema_meta (key, value, updated_at)
-       VALUES ('schema_version', '0.2.0-phase1', ?)
+       VALUES ('schema_version', '0.3.0-phase2', ?)
        ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
     )
     .run(now);

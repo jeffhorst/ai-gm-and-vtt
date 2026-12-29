@@ -363,3 +363,27 @@ export const auditLog = sqliteTable('audit_log', {
   detailsJson: text('details_json').notNull().default('{}'),
   createdAt: text('created_at').notNull(),
 });
+
+export const customCompendiumEntries = sqliteTable('custom_compendium_entries', {
+  slug: text('slug').primaryKey(),
+  title: text('title').notNull(),
+  category: text('category').notNull(),
+  subcategory: text('subcategory').notNull().default(''),
+  summary: text('summary').notNull().default(''),
+  contentHtml: text('content_html').notNull().default(''),
+  structuredJson: text('structured_json').notNull().default('{}'),
+  sourceBook: text('source_book').notNull().default('Homebrew'),
+  publisher: text('publisher').notNull().default('Custom'),
+  createdAt: text('created_at').notNull(),
+  updatedAt: text('updated_at').notNull(),
+});
+
+export const compendiumParsedCache = sqliteTable('compendium_parsed_cache', {
+  slug: text('slug').primaryKey(),
+  parserVersion: text('parser_version').notNull(),
+  sourceUpdatedAt: text('source_updated_at').notNull(),
+  cleanHtml: text('clean_html').notNull(),
+  cleanText: text('clean_text').notNull(),
+  parsedJson: text('parsed_json').notNull(),
+  cachedAt: text('cached_at').notNull(),
+});

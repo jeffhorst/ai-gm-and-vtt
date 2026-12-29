@@ -140,8 +140,8 @@ export interface Pf1eCodexNodeRow {
 }
 
 /**
- * Read-only compendium lookup contract implemented by apps/server against data/pf1e.sqlite
- * in Phase 2, keeping SQLite driver code cleanly out of packages/rules-pf1e.
+ * Read-only compendium lookup contract implemented by apps/server against data/pf1e.sqlite,
+ * keeping SQLite driver code cleanly out of packages/rules-pf1e.
  */
 export interface Pf1eCompendiumPort {
   getBySlug(slug: string): Pf1eCompendiumRuleRow | null;
@@ -155,3 +155,13 @@ export interface Pf1eCompendiumPort {
 export function abilityModifier(score: number): number {
   return Math.floor((score - 10) / 2);
 }
+
+// Phase 2 Deterministic PF1e Rules Engine & HTML Enricher exports (100% browser-safe)
+export * from './html-enricher.js';
+export * from './stacking.js';
+export * from './dice.js';
+export * from './conditions.js';
+export * from './encumbrance.js';
+export * from './sheet.js';
+export * from './resolvers.js';
+export * from './spatial-lighting.js';

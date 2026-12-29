@@ -6,7 +6,7 @@
     "useIgnoreFile": true
   },
   "files": {
-    "ignore": ["dist", "node_modules", ".turbo", "data", "*.por", "*.jpg", "*.png"]
+    "ignore": ["dist", "node_modules", ".turbo", "data", "*.por", "*.jpg", "*.png", "*.sqlite"]
   },
   "formatter": {
     "enabled": true,

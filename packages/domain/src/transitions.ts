@@ -196,6 +196,99 @@ export const CommandPayloadSchemas = {
     body: z.string().min(1),
     visibility: VisibilityScopeSchema.optional(),
   }),
+  'rules.resolve_check': z.object({
+    actorId: EntityIdSchema,
+    checkKind: z.enum(['skill', 'save', 'concentration']),
+    skillName: z.string().optional(),
+    saveType: z.enum(['fort', 'ref', 'will']).optional(),
+    reason: z.string().optional(),
+    dc: z.number().int().nullable().default(null),
+    label: z.string().min(1).default('Check'),
+    succeeded: z.boolean().nullable().default(null),
+    breakdown: z.record(z.unknown()).optional(),
+    rollReceipt: z.record(z.unknown()).optional(),
+    pendingRollRequest: z.record(z.unknown()).optional(),
+    visibility: VisibilityScopeSchema.optional(),
+  }),
+  'rules.resolve_attack': z.object({
+    attackerId: EntityIdSchema,
+    targetId: EntityIdSchema,
+    attackId: z.string().optional(),
+    attackName: z.string().min(1).default('Attack'),
+    attackKind: z.enum(['melee', 'ranged', 'special']).default('melee'),
+    touchAttack: z.boolean().default(false),
+    targetFlatFooted: z.boolean().default(false),
+    flanking: z.boolean().default(false),
+    coverAcBonus: z.number().int().default(0),
+    applyDamage: z.boolean().default(true),
+    targetAc: z.number().int().optional(),
+    hit: z.boolean().nullable().default(null),
+    criticalThreat: z.boolean().default(false),
+    totalDamage: z.number().int().min(0).default(0),
+    attackBreakdown: z.record(z.unknown()).optional(),
+    rollReceipt: z.record(z.unknown()).optional(),
+    damageReceipt: z.record(z.unknown()).optional(),
+    pendingRollRequest: z.record(z.unknown()).optional(),
+    visibility: VisibilityScopeSchema.optional(),
+  }),
+  'rules.cast_spell': z.object({
+    casterId: EntityIdSchema,
+    spellName: z.string().min(1),
+    spellLevel: z.number().int().min(0).max(9).optional(),
+    school: z.string().optional(),
+    useArcaneBond: z.boolean().default(false),
+    wearingArcaneBondItem: z.boolean().optional(),
+    saveDc: z.number().int().optional(),
+    isOppositionSchool: z.boolean().default(false),
+    slotsRequired: z.number().int().min(0).default(1),
+    castSucceeded: z.boolean().default(true),
+    failureReason: z.string().optional(),
+    saveDcBreakdown: z.record(z.unknown()).optional(),
+    arcaneBondConcentrationCheck: z.record(z.unknown()).optional(),
+    resourceDeltas: z
+      .array(
+        z.object({
+          kind: z.enum(['prepared_spell', 'tracked_resource']),
+          id: z.string().min(1),
+          delta: z.number().int(),
+        }),
+      )
+      .default([]),
+    visibility: VisibilityScopeSchema.optional(),
+  }),
+  'rules.grave_touch': z.object({
+    casterId: EntityIdSchema,
+    targetId: EntityIdSchema,
+    resourceId: z.string().min(1).optional(),
+    usesBefore: z.number().int().min(0).optional(),
+    usesAfter: z.number().int().min(0).optional(),
+    maxUses: z.number().int().min(0).optional(),
+    touchAttack: z.record(z.unknown()).optional(),
+    appliedCondition: ActiveConditionSchema.nullable().default(null),
+    escalatedToFrightened: z.boolean().default(false),
+    nextTargetConditions: z.array(ActiveConditionSchema).optional(),
+    visibility: VisibilityScopeSchema.optional(),
+  }),
+  'rules.tick_round': z.object({
+    rounds: z.number().int().positive().default(1),
+    actorIds: z.array(EntityIdSchema).optional(),
+    expiredConditions: z
+      .array(
+        z.object({
+          actorId: EntityIdSchema,
+          actorName: z.string(),
+          conditionId: EntityIdSchema,
+          conditionName: z.string(),
+        }),
+      )
+      .default([]),
+  }),
+  'rules.submit_physical_roll': z.object({
+    request: z.record(z.unknown()),
+    rawFaces: z.array(z.number().int().positive()).min(1),
+    receipt: z.record(z.unknown()).optional(),
+    visibility: VisibilityScopeSchema.optional(),
+  }),
 } as const;
 
 export type SupportedCommandType = keyof typeof CommandPayloadSchemas;
@@ -215,6 +308,11 @@ const PLAYER_ALLOWED_COMMANDS = new Set<string>([
   'loot.claim_item',
   'loot.claim_currency',
   'message.post',
+  'rules.resolve_check',
+  'rules.resolve_attack',
+  'rules.cast_spell',
+  'rules.grave_touch',
+  'rules.submit_physical_roll',
 ]);
 
 export function assertCommandAuthorized(state: CampaignState, command: CommandEnvelope): void {
@@ -272,6 +370,21 @@ export function assertCommandAuthorized(state: CampaignState, command: CommandEn
     }
     if (channel.visibility.startsWith('actor:') && channel.visibility !== `actor:${ownedActorId}`) {
       throw new Error('Forbidden: player cannot post to another actor private channel.');
+    }
+  }
+
+  if (
+    command.type === 'rules.resolve_check' ||
+    command.type === 'rules.resolve_attack' ||
+    command.type === 'rules.cast_spell' ||
+    command.type === 'rules.grave_touch'
+  ) {
+    const actingId = String(
+      command.payload.actorId ?? command.payload.attackerId ?? command.payload.casterId ?? '',
+    );
+    const actor = state.actors[actingId];
+    if (!actor || (actor.id !== ownedActorId && actor.ownerActorId !== ownedActorId)) {
+      throw new Error('Forbidden: player can only resolve rules actions for their own actor.');
     }
   }
 }
@@ -1062,6 +1175,162 @@ export function applyCommandToState(params: {
         entityId: messageId,
         summary: `${senderName} posted in ${channel.name}.`,
         severity: channel.kind === 'relic' || channel.kind === 'whisper' ? 'highlight' : 'info',
+      };
+      break;
+    }
+
+    case 'rules.resolve_check': {
+      const parsed = CommandPayloadSchemas['rules.resolve_check'].parse(command.payload);
+      const actor = nextState.actors[parsed.actorId];
+      if (!actor) throw new Error(`Actor not found: ${parsed.actorId}`);
+      visibility = parsed.visibility ?? actor.visibility;
+      uiAttention = {
+        domains: ['character', 'combat'],
+        entityId: actor.id,
+        summary: `${parsed.label}${parsed.succeeded !== null ? (parsed.succeeded ? ' — SUCCESS' : ' — FAIL') : ''}`,
+        severity: 'info',
+      };
+      break;
+    }
+
+    case 'rules.resolve_attack': {
+      const parsed = CommandPayloadSchemas['rules.resolve_attack'].parse(command.payload);
+      const attacker = nextState.actors[parsed.attackerId];
+      if (!attacker) throw new Error(`Attacker not found: ${parsed.attackerId}`);
+      const target = nextState.actors[parsed.targetId];
+      if (!target) throw new Error(`Target not found: ${parsed.targetId}`);
+      if (parsed.applyDamage && parsed.hit && parsed.totalDamage > 0) {
+        target.hpCurrent = Math.min(target.hpMax, target.hpCurrent - parsed.totalDamage);
+      }
+      visibility = parsed.visibility ?? (target.visibility === 'gm_only' ? 'gm_only' : 'party');
+      uiAttention = {
+        domains: ['combat', 'character'],
+        entityId: target.id,
+        summary:
+          parsed.hit === null
+            ? `${attacker.name} awaits roll for ${parsed.attackName} vs ${target.name}.`
+            : parsed.hit
+              ? `${attacker.name} hit ${target.name} with ${parsed.attackName} for ${parsed.totalDamage} damage.`
+              : `${attacker.name} missed ${target.name} with ${parsed.attackName}.`,
+        severity: parsed.hit ? 'highlight' : 'info',
+      };
+      break;
+    }
+
+    case 'rules.cast_spell': {
+      const parsed = CommandPayloadSchemas['rules.cast_spell'].parse(command.payload);
+      const caster = nextState.actors[parsed.casterId];
+      if (!caster) throw new Error(`Caster not found: ${parsed.casterId}`);
+      for (const delta of parsed.resourceDeltas) {
+        if (delta.kind === 'prepared_spell') {
+          const sp = caster.spellsPrepared.find((s) => s.id === delta.id);
+          if (sp && !sp.unlimited) {
+            sp.castsLeft = Math.max(0, sp.castsLeft + delta.delta);
+          }
+        } else if (delta.kind === 'tracked_resource') {
+          const res = caster.trackedResources.find((r) => r.id === delta.id);
+          if (res) {
+            res.current = Math.max(0, Math.min(res.max, res.current + delta.delta));
+          }
+        }
+      }
+      visibility = parsed.visibility ?? caster.visibility;
+      uiAttention = {
+        domains: ['character', 'combat'],
+        entityId: caster.id,
+        summary: parsed.castSucceeded
+          ? `${caster.name} cast ${parsed.spellName}${parsed.saveDc ? ` (DC ${parsed.saveDc})` : ''}.`
+          : `${caster.name} failed to cast ${parsed.spellName}${parsed.failureReason ? `: ${parsed.failureReason}` : ''}`,
+        severity: parsed.castSucceeded ? 'highlight' : 'urgent',
+      };
+      break;
+    }
+
+    case 'rules.grave_touch': {
+      const parsed = CommandPayloadSchemas['rules.grave_touch'].parse(command.payload);
+      const caster = nextState.actors[parsed.casterId];
+      if (!caster) throw new Error(`Caster not found: ${parsed.casterId}`);
+      const target = nextState.actors[parsed.targetId];
+      if (!target) throw new Error(`Target not found: ${parsed.targetId}`);
+      if (parsed.resourceId) {
+        const res = caster.trackedResources.find((r) => r.id === parsed.resourceId);
+        if (res && res.current > 0) {
+          res.current -= 1;
+        }
+      }
+      if (parsed.nextTargetConditions) {
+        target.conditions = parsed.nextTargetConditions.map((c) => ({ ...c }));
+      } else if (parsed.appliedCondition) {
+        target.conditions.push({ ...parsed.appliedCondition });
+      }
+      visibility = parsed.visibility ?? (target.visibility === 'gm_only' ? 'gm_only' : 'party');
+      uiAttention = {
+        domains: ['combat', 'character'],
+        entityId: target.id,
+        summary: parsed.appliedCondition
+          ? `${caster.name} used Grave Touch on ${target.name} (${parsed.appliedCondition.name}${parsed.escalatedToFrightened ? ' — escalated!' : ''}).`
+          : `${caster.name} missed Grave Touch against ${target.name}.`,
+        severity: parsed.appliedCondition ? 'highlight' : 'info',
+      };
+      break;
+    }
+
+    case 'rules.tick_round': {
+      const parsed = CommandPayloadSchemas['rules.tick_round'].parse(command.payload);
+      const targetIds = parsed.actorIds ?? Object.keys(nextState.actors);
+      const expiredNow: Array<{
+        actorId: string;
+        actorName: string;
+        conditionId: string;
+        conditionName: string;
+      }> = [];
+
+      for (const actorId of targetIds) {
+        const actor = nextState.actors[actorId];
+        if (!actor) continue;
+        const kept = [];
+        for (const cond of actor.conditions) {
+          if (cond.remainingRounds === null) {
+            kept.push(cond);
+            continue;
+          }
+          const nextRem = cond.remainingRounds - parsed.rounds;
+          if (nextRem <= 0) {
+            expiredNow.push({
+              actorId: actor.id,
+              actorName: actor.name,
+              conditionId: cond.id,
+              conditionName: cond.name,
+            });
+          } else {
+            kept.push({ ...cond, remainingRounds: nextRem });
+          }
+        }
+        actor.conditions = kept;
+      }
+
+      // Attach computed expirations into event payload for auditable round receipts
+      command.payload.expiredConditions =
+        parsed.expiredConditions.length > 0 ? parsed.expiredConditions : expiredNow;
+
+      uiAttention = {
+        domains: ['combat', 'character'],
+        summary:
+          expiredNow.length > 0
+            ? `Round ticked (+${parsed.rounds}): ${expiredNow.map((e) => `${e.actorName}'s ${e.conditionName} expired`).join(', ')}.`
+            : `Round ticked (+${parsed.rounds}).`,
+        severity: expiredNow.length > 0 ? 'highlight' : 'info',
+      };
+      break;
+    }
+
+    case 'rules.submit_physical_roll': {
+      const parsed = CommandPayloadSchemas['rules.submit_physical_roll'].parse(command.payload);
+      visibility = parsed.visibility ?? 'party';
+      uiAttention = {
+        domains: ['combat', 'character'],
+        summary: `Physical dice recorded: [${parsed.rawFaces.join(', ')}].`,
+        severity: 'info',
       };
       break;
     }

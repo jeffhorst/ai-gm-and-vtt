@@ -283,6 +283,26 @@ export function registerCampaignRoutes(params: {
     },
   );
 
+  app.get<{ Params: { campaignId: string; actorId: string } }>(
+    '/api/campaigns/:campaignId/actors/:actorId/sheet',
+    async (req, reply) => {
+      const ctx = requireViewer(req, req.params.campaignId);
+      if (!ctx) return reply.code(403).send({ error: 'Access denied to campaign.' });
+      try {
+        const sheet = engine.getActorComputedSheet(
+          req.params.campaignId,
+          req.params.actorId,
+          ctx.viewer,
+        );
+        return reply.send({ sheet });
+      } catch (err) {
+        return reply
+          .code(404)
+          .send({ error: err instanceof Error ? err.message : 'Actor not found.' });
+      }
+    },
+  );
+
   app.get<{ Params: { assetId: string } }>('/api/assets/:assetId', async (req, reply) => {
     const asset = engine.getMapAsset(req.params.assetId);
     if (!asset) return reply.code(404).send({ error: 'Asset not found.' });

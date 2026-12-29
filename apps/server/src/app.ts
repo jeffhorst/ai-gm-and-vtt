@@ -4,10 +4,12 @@ import cors from '@fastify/cors';
 import websocket from '@fastify/websocket';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { AuthService } from './auth/auth-service.js';
-import { type CampaignDbHandle, inspectPf1eSidecar, openCampaignDb } from './db/sqlite.js';
+import { CompendiumService } from './compendium/compendium-service.js';
+import { type CampaignDbHandle, openCampaignDb } from './db/sqlite.js';
 import { CommandEngine } from './engine/command-engine.js';
 import { registerAuthRoutes } from './routes/auth-routes.js';
 import { registerCampaignRoutes } from './routes/campaign-routes.js';
+import { registerCompendiumRoutes } from './routes/compendium-routes.js';
 import { registerWsRoutes } from './routes/ws-routes.js';
 
 export interface ServerConfig {
@@ -20,6 +22,7 @@ export interface ServerConfig {
 export interface BuiltServer {
   readonly app: FastifyInstance;
   readonly campaignDb: CampaignDbHandle;
+  readonly compendium: CompendiumService;
   readonly auth: AuthService;
   readonly engine: CommandEngine;
   close(): Promise<void>;
@@ -27,7 +30,8 @@ export interface BuiltServer {
 
 export async function buildServer(config: ServerConfig): Promise<BuiltServer> {
   const campaignDb = openCampaignDb(config.campaignDbPath);
-  const pf1eStatus = inspectPf1eSidecar(config.pf1eDbPath);
+  const compendium = new CompendiumService(campaignDb, config.pf1eDbPath);
+  const pf1eStatus = compendium.getStatus();
   const auth = new AuthService(campaignDb);
   const engine = new CommandEngine(campaignDb);
   const allowSoloFallback = config.allowSoloFallback ?? true;
@@ -46,7 +50,7 @@ export async function buildServer(config: ServerConfig): Promise<BuiltServer> {
 
     return {
       ok: true,
-      phase: 1,
+      phase: 2,
       ruleset: RULESET_ID,
       renderer: '2d-pixijs-v8',
       playMode: 'solo-plus-lan',
@@ -63,15 +67,18 @@ export async function buildServer(config: ServerConfig): Promise<BuiltServer> {
 
   registerAuthRoutes(app, auth, allowSoloFallback);
   registerCampaignRoutes({ app, auth, engine, allowSoloFallback });
+  registerCompendiumRoutes({ app, auth, compendium, allowSoloFallback });
   registerWsRoutes({ app, auth, engine, allowSoloFallback });
 
   return {
     app,
     campaignDb,
+    compendium,
     auth,
     engine,
     async close() {
       await app.close();
+      compendium.close();
       campaignDb.close();
     },
   };
