@@ -272,4 +272,88 @@ export const vttApi = {
   getSpellDetails(slug: string): Promise<{ spell: ParsedPf1eSpell }> {
     return apiJson(`/api/compendium/spells/${slug}`);
   },
+
+  getAiTraces(
+    campaignId: string,
+    limit = 40,
+  ): Promise<{
+    traces: Array<{
+      id: string;
+      toolName: string;
+      category: string;
+      mutatesState: boolean;
+      ok: boolean;
+      summary: string;
+      ruleCitations: string[];
+      warnings: string[];
+      createdAt: string;
+    }>;
+  }> {
+    return apiJson(`/api/campaigns/${encodeURIComponent(campaignId)}/ai/traces?limit=${limit}`);
+  },
+
+  getAiApprovals(campaignId: string): Promise<{
+    approvals: Array<{
+      id: string;
+      toolName: string;
+      args: Record<string, unknown>;
+      reason: string;
+      status: 'pending' | 'approved' | 'rejected';
+      createdAt: string;
+    }>;
+  }> {
+    return apiJson(`/api/campaigns/${encodeURIComponent(campaignId)}/ai/approvals`);
+  },
+
+  resolveAiApproval(
+    campaignId: string,
+    approvalId: string,
+    decision: 'approve' | 'reject',
+  ): Promise<{ approval: { id: string; status: string } }> {
+    return apiJson(
+      `/api/campaigns/${encodeURIComponent(campaignId)}/ai/approvals/${encodeURIComponent(approvalId)}`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ decision }),
+      },
+    );
+  },
+
+  getAiInbox(campaignId: string): Promise<{
+    actions: Array<{
+      id: string;
+      kind: string;
+      actorName: string;
+      summary: string;
+      createdAt: string;
+    }>;
+  }> {
+    return apiJson(`/api/campaigns/${encodeURIComponent(campaignId)}/ai/inbox`);
+  },
+
+  runAiTurn(
+    campaignId: string,
+    body: {
+      playerInput: string;
+      provider: 'mock' | 'gemini' | 'openai';
+      apiKey?: string;
+      role: string;
+      autonomyMode: 'autonomous' | 'confirm_mechanics' | 'co_gm_copilot';
+    },
+  ): Promise<{
+    turn: {
+      provider: string;
+      role: string;
+      autonomyMode: string;
+      stepsExecuted: number;
+      finalNarration: string;
+      pendingApprovalIds: string[];
+      executedTools: Array<{ toolName: string; ok: boolean; summary: string }>;
+    };
+  }> {
+    return apiJson(`/api/campaigns/${encodeURIComponent(campaignId)}/ai/run-turn`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+  },
 };

@@ -88,6 +88,16 @@ One authoritative TypeScript + Local SQLite engine serves three synchronized cli
 
 - **Single Source of Truth**: All persistent table mutations flow through `POST /api/campaigns/:id/commands`, `/rules/*`, `/maps`, `/spawn-monster`, or `/import/por`; the browser subscribes to `GET /ws/campaigns/:id?sinceSeq=<revision>` with debounced state refreshes so no client ever forks campaign state.
 - **2D Rendering Layer (`apps/web/src/vtt/BattlemapCanvas.tsx`)**: PixiJS v8 WebGL/Canvas2D renderer with auto-fit initial framing, pan/zoom, square/hex grids, paint annotations, 2D AoE templates, PF1e dynamic lighting circles, walls/doors/secret doors, portraits via `/api/assets/:assetId`, HP bars, active-turn halos, and 2D raycast LOS vision polygon fog masking.
-- **Overland & Docked Panels (`apps/web/src/components/`)**: SVG cartographic `AtlasHexView`, live-computed `CharacterSheetPanel`, `PartyGearPanel`, `NpcDirectoryPanel`, `QuestsPanel`, `CombatTrackerPanel`, `CompendiumPanel`, `ChatVoicePanel` (Web Speech STT + per-NPC `VoiceTtsController`), and `ImportModals` (`.por`, map auto-grid upload, physical die-face entry).
+- **Overland & Docked Panels (`apps/web/src/components/`)**: SVG cartographic `AtlasHexView`, live-computed `CharacterSheetPanel`, `PartyGearPanel`, `NpcDirectoryPanel`, `QuestsPanel`, `CombatTrackerPanel`, `CompendiumPanel`, `ChatVoicePanel` (Web Speech STT + per-NPC `VoiceTtsController`), `AiGmPanel`, and `ImportModals` (`.por`, map auto-grid upload, physical die-face entry).
 - **GM ↔ Player Perspective Preview**: `GET /api/campaigns/:id/state?viewAs=player&actorId=<pcId>` allows a solo GM to verify server-enforced visibility masking (hiding `gm_only` tokens, unrevealed secret doors, and NPC GM secrets while preserving `actor:<pcId>` private relic channels).
+
+---
+
+## 7. Native AI GM & MCP Architecture (Phase 4)
+
+- **Shared Parity Contract (`packages/ai-gm`)**: One 40-tool `AI_GM_TOOL_CATALOG` + `AiGmToolExecutor` + `buildLiveSceneSnapshot()` powers **both** MCP clients (`apps/mcp-server`) and the optional direct LLM runner (`GeminiLlmAdapter`, `OpenAiLlmAdapter`, `MockReplayLlmAdapter`).
+- **Dual-Transport MCP Server (`apps/mcp-server`)**: Supports `stdio` (default) and stateless Streamable HTTP (`/mcp`, `--http` or `MCP_TRANSPORT=http`), exposing 43 tools + read-only campaign & playbook resources (`vtt://campaigns`, `vtt://playbooks/*`, `vtt://campaign/{id}/snapshot`, `vtt://campaign/{id}/inbox`). Setup templates live in `docs/MCP_SETUP.md`.
+- **Player Turn Inbox & Ephemeral Signals (`apps/server/src/ai/vtt-ai-service.ts`)**: Player chat, voice transcripts, token moves, and digital/physical rolls enqueue into the per-campaign inbox (`get_pending_player_actions` / `wait_for_player_action`), while AI tools broadcast visibility-filtered `ws.signal` frames (`camera_focus`, `square_ping`, `tts_speak`, `roll_request`, `aoe_preview`) to update the open browser VTT live.
+- **Safety & Governance**: `narrate_public` enforces automatic `detectPrivateLeak` against all `gm_only` NPC secrets, hidden token labels, and unrevealed journals/quests; `confirm_mechanics` / `co_gm_copilot` pause mechanical/VTT mutations for human approval; every committed mutation supports 1-click Undo and logs to the GM Tool Trace Inspector.
+
 

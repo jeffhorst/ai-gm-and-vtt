@@ -1,6 +1,7 @@
-import { projectEventForViewer } from '@aigm/domain';
+import { canViewerSee, projectEventForViewer } from '@aigm/domain';
 import { RULESET_ID } from '@aigm/rules-pf1e';
 import type { FastifyInstance } from 'fastify';
+import type { VttAiService } from '../ai/vtt-ai-service.js';
 import type { AuthService } from '../auth/auth-service.js';
 import type { CommandEngine } from '../engine/command-engine.js';
 import { resolveRequestUser } from './auth-routes.js';
@@ -9,9 +10,10 @@ export function registerWsRoutes(params: {
   app: FastifyInstance;
   auth: AuthService;
   engine: CommandEngine;
+  aiService: VttAiService;
   allowSoloFallback: boolean;
 }): void {
-  const { app, auth, engine, allowSoloFallback } = params;
+  const { app, auth, engine, aiService, allowSoloFallback } = params;
 
   app.get('/ws', { websocket: true }, (socket) => {
     socket.send(
@@ -71,8 +73,22 @@ export function registerWsRoutes(params: {
         }
       });
 
+      const unsubscribeSignals = aiService.subscribeSignals((sigCampaignId, signal) => {
+        if (sigCampaignId !== campaignId) return;
+        if (signal.kind === 'tts_speak' && !canViewerSee(signal.visibility, viewer)) {
+          return;
+        }
+        if (signal.kind === 'roll_request' && !canViewerSee(signal.request.visibility, viewer)) {
+          return;
+        }
+        if (socket.readyState === 1) {
+          socket.send(JSON.stringify({ type: 'ws.signal', signal }));
+        }
+      });
+
       socket.on('close', () => {
         unsubscribe();
+        unsubscribeSignals();
       });
     },
   );

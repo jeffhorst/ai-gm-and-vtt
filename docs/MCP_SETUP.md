@@ -1,0 +1,89 @@
+# MCP Setup Guide — Antigravity (Gemini) & OpenAI Codex (ChatGPT)
+
+This guide connects **Google Antigravity** or **OpenAI Codex** directly to your running Pathfinder 1e 2D Virtual Tabletop (`apps/server`) via the native TypeScript MCP Server (`apps/mcp-server`).
+
+---
+
+## 1. Start the Local 2D VTT Stack
+
+```bash
+pnpm install
+pnpm build
+pnpm seed:demo       # optional: seeds Dexter's Roadside Ambush demo campaign
+pnpm start           # starts backend (:3001) + docked 2D VTT browser (:5173)
+```
+
+Open **`http://localhost:5173`** in your browser so you can watch live 2D token moves, camera pans, pings, Quest/NPC/Gear badges, and voiced TTS narration in real time.
+
+---
+
+## 2. Option A — Stdio MCP Transport (Recommended for Local Play)
+
+### Antigravity (`mcp_config.json`)
+
+```json
+{
+  "mcpServers": {
+    "ai-gm-vtt": {
+      "command": "node",
+      "args": ["/ABSOLUTE/PATH/TO/ai-gm-and-vtt/apps/mcp-server/dist/index.js"],
+      "env": {
+        "VTT_SERVER_URL": "http://127.0.0.1:3001"
+      }
+    }
+  }
+}
+```
+
+### OpenAI Codex (`~/.codex/config.toml`)
+
+```toml
+[mcp_servers.ai_gm_vtt]
+command = "node"
+args = ["/ABSOLUTE/PATH/TO/ai-gm-and-vtt/apps/mcp-server/dist/index.js"]
+
+[mcp_servers.ai_gm_vtt.env]
+VTT_SERVER_URL = "http://127.0.0.1:3001"
+```
+
+---
+
+## 3. Option B — Streamable HTTP Transport
+
+Start the MCP HTTP bridge in a terminal:
+
+```bash
+VTT_SERVER_URL=http://127.0.0.1:3001 MCP_PORT=3002 pnpm --filter @aigm/mcp-server run start:http
+```
+
+Then point any Streamable HTTP MCP client at:
+- **Endpoint**: `http://127.0.0.1:3002/mcp`
+- **Health check**: `http://127.0.0.1:3002/health`
+
+```json
+{
+  "mcpServers": {
+    "ai-gm-vtt": {
+      "url": "http://127.0.0.1:3002/mcp"
+    }
+  }
+}
+```
+
+---
+
+## 4. Drop-In Campaign GM Prompt (`AGENTS.md` / Session Starter)
+
+Paste this when starting a session in Antigravity or Codex:
+
+```markdown
+You are the Pathfinder 1e Game Master connected to the live 2D VTT via the `ai-gm-vtt` MCP server.
+
+Session Protocol:
+1. Read `vtt://playbooks/lead_gm` and call `get_live_scene_snapshot` + `get_pending_player_actions` before acting.
+2. NEVER invent dice rolls, spell DCs, HP totals, or token positions in prose without calling the authoritative PF1e tool first (`lookup_pf1e_rule`, `get_spell`, `resolve_attack`, `resolve_spell_cast`, `move_token`, `apply_condition`, `grant_loot`, `upsert_quest`, `upsert_npc`).
+3. Use `request_player_roll` whenever Dexter needs to roll so the player can choose Digital Dice or Physical Die-Face entry.
+4. Use `narrate_public` (with `speakerNpcId` and `voiceProfileId`) for spoken scene narration and NPC dialogue, `focus_camera` / `ping_square` to direct table attention, and `whisper_to_actor` (with `voiceProfileId: "valerius-whisper"`) for Lord Valerius Nightshade's private *Pale Signet* telepathy.
+5. Never leak `gm_only` secrets into public narration — `narrate_public` enforces `detectPrivateLeak` automatically.
+6. After finishing a beat, call `wait_for_player_action` (or wait for the player's next message) to receive live voice/chat/map turns from the browser VTT.
+```

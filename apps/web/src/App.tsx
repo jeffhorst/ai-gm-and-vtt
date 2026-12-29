@@ -16,6 +16,7 @@ import type {
 } from '@aigm/domain';
 import { type AoeShape, PF1E_LIGHT_PRESETS } from '@aigm/rules-pf1e';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AiGmPanel } from './components/AiGmPanel.js';
 import { AtlasHexView } from './components/AtlasHexView.js';
 import { CharacterSheetPanel } from './components/CharacterSheetPanel.js';
 import { ChatVoicePanel } from './components/ChatVoicePanel.js';
@@ -30,7 +31,7 @@ import { DEFAULT_VOICE_SETTINGS, type VoiceSettings, VoiceTtsController } from '
 import { BattlemapCanvas, type VttToolMode } from './vtt/BattlemapCanvas.js';
 
 type LeftTab = 'character' | 'party_gear' | 'quests' | 'npcs' | 'compendium';
-type RightTab = 'chat' | 'combat';
+type RightTab = 'chat' | 'combat' | 'ai';
 type CenterView = 'map' | 'atlas';
 
 interface UpdateToast {
@@ -264,6 +265,15 @@ export function App() {
         const msg = JSON.parse(String(ev.data)) as {
           type?: string;
           event?: DomainEvent;
+          signal?: {
+            kind: string;
+            x?: number;
+            y?: number;
+            speaker?: string;
+            text?: string;
+            profileId?: string;
+            request?: PendingRollRequest;
+          };
         };
         if (msg.type === 'domain.event' && msg.event) {
           handleDomainEvent(msg.event);
@@ -272,6 +282,24 @@ export function App() {
             refreshTimer = null;
             void refreshState(campaignId);
           }, 120);
+        } else if (msg.type === 'ws.signal' && msg.signal) {
+          const sig = msg.signal;
+          if (
+            (sig.kind === 'camera_focus' || sig.kind === 'square_ping') &&
+            typeof sig.x === 'number' &&
+            typeof sig.y === 'number'
+          ) {
+            setCenterView('map');
+            setFocusTarget({ x: sig.x, y: sig.y, seq: Date.now() });
+          } else if (sig.kind === 'tts_speak' && sig.text) {
+            ttsRef.current?.enqueue({
+              speaker: sig.speaker ?? 'GM Narrator',
+              text: sig.text,
+              profileId: sig.profileId ?? 'gm-narrator',
+            });
+          } else if (sig.kind === 'roll_request' && sig.request) {
+            setPendingPhysicalRoll(sig.request);
+          }
         }
       } catch {
         // ignore malformed frames
@@ -1304,9 +1332,9 @@ export function App() {
           </div>
         </main>
 
-        {/* RIGHT DOCKED PANEL: Chat & Voice + Combat Tracker */}
+        {/* RIGHT DOCKED PANEL: Chat & Voice + Combat Tracker + AI GM */}
         <aside className="flex w-80 shrink-0 flex-col border-l border-slate-800 bg-slate-900/75 xl:w-96">
-          <nav className="grid grid-cols-2 border-b border-slate-800 bg-slate-950/70 text-[11px]">
+          <nav className="grid grid-cols-3 border-b border-slate-800 bg-slate-950/70 text-[11px]">
             <button
               type="button"
               onClick={() => {
@@ -1319,7 +1347,7 @@ export function App() {
                   : 'border-transparent text-slate-400 hover:text-slate-200'
               }`}
             >
-              Chat & Voice{renderBadge(unreadCounts.chronicle)}
+              Chat{renderBadge(unreadCounts.chronicle)}
             </button>
             <button
               type="button"
@@ -1335,6 +1363,17 @@ export function App() {
             >
               Combat {activeCombat ? `(R${activeCombat.round})` : ''}
               {renderBadge(unreadCounts.combat)}
+            </button>
+            <button
+              type="button"
+              onClick={() => setRightTab('ai')}
+              className={`flex items-center justify-center border-b-2 py-2 font-medium transition ${
+                rightTab === 'ai'
+                  ? 'border-purple-400 bg-slate-900 text-purple-200'
+                  : 'border-transparent text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              AI GM
             </button>
           </nav>
 
@@ -1401,6 +1440,17 @@ export function App() {
                 onRemoveCondition={(actorId, conditionId) =>
                   void dispatchCmd('actor.remove_condition', { actorId, conditionId }, 'cond-rm')
                 }
+              />
+            )}
+
+            {rightTab === 'ai' && campaignId && state && (
+              <AiGmPanel
+                campaignId={campaignId}
+                revision={state.campaign.revision}
+                onRefreshState={async () => {
+                  await refreshState(campaignId);
+                }}
+                onUndo={() => void handleUndo()}
               />
             )}
           </div>

@@ -6,47 +6,47 @@
 - [x] **Phase 1**: Unified SQLite State Engine, Party Gear, Encounter Blueprints & Hero Lab `.por` Importer *(Completed 2026-12-29)*
 - [x] **Phase 2**: `pf1e.sqlite` Sidecar Adapter, HTML Enricher & Deterministic PF1e Engine *(Completed 2026-12-29)*
 - [x] **Phase 3**: Docked 2D VTT (PixiJS v8), Integrated Atlas, Live Sheet, Party Gear, NPC Hub & Voice I/O *(Completed 2026-12-29)*
-- [ ] **Phase 4**: Native TypeScript MCP Server (Antigravity & Codex) + Optional Direct Gemini/OpenAI Mode *(Next)*
-- [ ] **Phase 5**: Long-Horizon Campaign Memory, Chapter Compaction & Overland Hex Play
+- [x] **Phase 4**: Native TypeScript MCP Server (Antigravity & Codex) + Optional Direct Gemini/OpenAI Mode *(Completed 2026-12-29)*
+- [ ] **Phase 5**: Long-Horizon Campaign Memory, Chapter Compaction & Overland Hex Play *(Next)*
 - [ ] **Phase 6**: PF1e Adventure Path & Standalone Module PDF Ingestion + Review Studio
 - [ ] **Phase 7**: World & Campaign Forge, 2D Procedural Map Forge & AI GM Eval Harness
 
 ---
 
-## Phase 0, 1 & 2 Summary (2026-12-29)
+## Phase 0–3 Summary (2026-12-29)
 - **Phase 0**: Living docs, 6-workspace All-TypeScript monorepo, Biome/Vitest, local `start.mjs`/`stop.mjs`/`start.ps1`/`stop.ps1`.
-- **Phase 1**: Unified 26-table Drizzle SQLite `CommandEngine` (`opId` idempotency, Undo/Redo, audit log, JSON export/restore, online SQLite backup), pure server-side Visibility Projections (`gm_only` / `party` / `actor:<id>` + secret-door masking), LAN auth & live WebSocket streaming, and pure-Node XXE-safe Hero Lab `.por` importer verified against `Dexter1.por`.
-- **Phase 2**: Read-only `pf1e.sqlite` sidecar adapter + `fixtures/pf1e-test.sqlite`, HTML breadcrumb/spell/bestiary enricher, deterministic 21-type PF1e bonus stacking, 18 conditions w/ fear escalation & round-wrap ticking, live sheet & encumbrance (*Heavyload Belt* + *Bag of Holding*), undead HD control pool, `5-10-5` spatial/LOS/AoE/lighting math, and dual digital + physical dice engine.
+- **Phase 1**: Unified 26-table Drizzle SQLite `CommandEngine`, server-side Visibility Projections, LAN auth & WebSocket streaming, and pure-Node XXE-safe Hero Lab `.por` importer.
+- **Phase 2**: Read-only `pf1e.sqlite` sidecar adapter + `fixtures/pf1e-test.sqlite`, HTML enricher, 21-type PF1e bonus stacking, 18 conditions w/ fear escalation, live sheet/encumbrance/undead control, `5-10-5` spatial/LOS/AoE/lighting math, and dual digital + physical dice engine.
+- **Phase 3**: Docked PixiJS v8 2D battlemap, auto grid detection, SVG Overland Hex Atlas, interactive PF1e Character Sheet, Party Gear/Loot Workbench, NPC Directory + Scene Presence Bar, Voice STT/TTS, unread badges + click-to-jump toasts, and `pnpm seed:demo`.
 
 ---
 
-## Phase 3 Verification Log (2026-12-29)
+## Phase 4 Verification Log (2026-12-29)
 
 ### Delivered
-- **One-Command Demo Seeder & Server Endpoints (`apps/server`)**:
-  - `pnpm seed:demo` (`apps/server/src/cli/seed-demo.ts` & `seed-demo-logic.ts`) + `POST /api/campaigns/seed-demo` seeds a complete playable **Roadside Ambush + Provincial Hex** campaign featuring Dexter Nightshade (`.por` + portrait + backstory), `Horse, light`, 3 Compendium foes (including a hidden ambush scout behind an unrevealed secret door), ruined tollhouse walls/doors, PF1e Campfire & Hooded Lantern lights, 3 Atlas hexes + route, 2 linked Quests, 3 voiced NPCs, claimable `Roadside Ambush Satchel` loot, opening narration, and Dexter's private *Pale Signet* whisper.
-  - Added `POST /api/campaigns/:id/maps`, `POST /api/campaigns/:id/spawn-monster`, and GM-to-Player live perspective preview (`GET /api/campaigns/:id/state?viewAs=player&actorId=...`).
-- **PixiJS v8 2D Tactical Battlemap (`apps/web/src/vtt/BattlemapCanvas.tsx`)**:
-  - Hardware-accelerated 2D canvas with auto-fit initial camera, pan/zoom-to-cursor, square/hex grids, paint annotations, 2D AoE templates (`burst`/`cone`/`line`), PF1e dynamic lighting overlays, interactive map pins, walls/doors/secret doors, tokens with portraits/HP bars/condition badges/active-turn halos, 2D raycast LOS vision polygon fog mask, drag-and-drop `5-10-5` ruler, ping highlight, and smooth focus pan.
-  - Auto grid detection (`apps/web/src/lib/grid-detect.ts`) via horizontal/vertical gradient autocorrelation.
-- **Docked 2D Tabletop Workspace (`apps/web/src/App.tsx` & `apps/web/src/components/`)**:
-  - **Overland Hex Atlas (`AtlasHexView.tsx`)**: Pointy axial `(q, r)` SVG hex map with `Grid`/`Names`/`Surveys`/`Journey` toggles, survey toggles, route trail, and 1-click jump to Tactical Battlemap & Quests.
-  - **Interactive PF1e Character Sheet (`CharacterSheetPanel.tsx`)**: PC/Minion switcher, live PF1e **Buff Toggle Bar** (*Shield*, *Mage Armor*, *Bless*, *Resistance*, *Protection from Evil*), clickable itemized `ModifierTerm` formula breakdown inspector, clickable **Tracked Resource Pips**, Skills, Spells & Prep, Feats & Abilities, Minions & Undead HD Control Pool, Bio, and **Digital vs Physical Die-Face Entry** modal (`ImportModals.tsx`).
-  - **Party Gear & Loot Workbench (`PartyGearPanel.tsx`)**: Equipped gear, container grouping (*Bag of Holding I* weight exemption, *Bandolier*, *Horse Saddlebags*), live encumbrance bar (*Heavyload Belt* 3× badge), 1-click Equip/Transfer/Consume, and Encounter Loot Claim + *Identify (Spellcraft)* drawer.
-  - **NPC Directory (`NpcDirectoryPanel.tsx`) & Scene Presence Bar**: Attitude controls, per-NPC TTS voice selector + speak preview, GM secrets (auto-stripped in Player View), social skill roll shortcuts, and clickable Scene Presence chips + *Pale Signet* whisper button.
-  - **Quests (`QuestsPanel.tsx`), Combat Tracker (`CombatTrackerPanel.tsx`), & Compendium (`CompendiumPanel.tsx`)**: `UPDATED` pills, status/objective controls, initiative start/advance/end with round-wrap condition ticking, PF1e FTS5 search, Kingdom Rules quick-jump, Codex tree browser, and 1-click Bestiary **+ Spawn**.
-  - **Voice I/O & Multi-Channel Chat (`ChatVoicePanel.tsx` & `apps/web/src/lib/voice.ts`)**: `Table Chat`, `GM Notes`, private *Pale Signet* relic channel, auditable dice roll feed (`PHYS` badge), Web Speech STT (Push-to-Talk & Hands-Free), and per-NPC browser-native TTS queue with mute/skip/speed and OpenAI/Gemini neural settings ready for Phase 4.
-  - **"What Changed" Update Engine**: Sequenced WebSocket sync (`?sinceSeq=...` + debounced refresh) feeding docked tab unread counters, `UPDATED` pills, and click-to-jump update toasts.
+- **Unified AI GM Core (`packages/ai-gm`)**:
+  - `perception.ts`: `buildLiveSceneSnapshot()` generating compact 2D tactical + campaign ground truth (scene doors/lights/pins, per-token PF1e effective light levels & concealment, pairwise `5-10-5` distances, 2D LOS, flanking flags, active combat order, party encumbrance & loot, NPCs, quests, Atlas state, and pending Player Turn Inbox).
+  - `playbooks.ts`: 6 modular PF1e GM Role Playbooks (`lead_gm`, `rules_referee`, `tactical_combat`, `npc_companions`, `relic_guardian`, `historian`) + `extractCampaignSecretSnippets()` & `detectPrivateLeak()` guard.
+  - `tools.ts`: Complete **40-tool** `AI_GM_TOOL_CATALOG` & `AiGmToolExecutor` covering Read & PF1e Rules (14), Deterministic Mechanics (9), Live 2D VTT & Atlas Control (14), and Interactive Story/NPCs/Quests/Voice (7), with wall/closed-door clipping prevention, PF1e AoO detection, automatic `detectPrivateLeak` enforcement on `narrate_public`, strict `actor:<id>` *Pale Signet* whisper isolation, `Confirm Mechanics` / `Co-GM Copilot` pause & approval gating, and full GM Tool Trace logging.
+  - `llm.ts`: Provider-agnostic direct REST adapters (`GeminiLlmAdapter`, `OpenAiLlmAdapter`, `MockReplayLlmAdapter`) + multi-step `AiGmOrchestrator` sharing the exact same `AiGmToolExecutor`.
+- **Authoritative Server Bridge & Ephemeral Signal Bus (`apps/server`)**:
+  - `ai/vtt-ai-service.ts` & `routes/ai-routes.ts`: Live Player Turn Inbox (auto-capturing player chat/moves/rolls + long-poll `wait_for_player_action`), AI tool execution, snapshot, trace inspector, approval resolution, and direct turn orchestration (`/api/campaigns/:id/ai/*`).
+  - `routes/ws-routes.ts`: Visibility-filtered `ws.signal` frames (`camera_focus`, `square_ping`, `tts_speak`, `roll_request`, `aoe_preview`) streaming live from MCP / AI GM to connected browser VTTs.
+- **Native TypeScript MCP Server (`apps/mcp-server`) & Setup Guide (`docs/MCP_SETUP.md`)**:
+  - Dual transport: `stdio` (default) AND stateless **Streamable HTTP** (`--http` / `MCP_TRANSPORT=http` on `/mcp`), exposing all 43 MCP tools (`vtt_health`, `vtt_list_campaigns`, `wait_for_player_action`, + 40 `AI_GM_TOOL_CATALOG` tools with automatic active-campaign resolution) and read-only MCP Resources (`vtt://campaigns`, `vtt://playbooks/*`, `vtt://campaign/{id}/snapshot`, `vtt://campaign/{id}/inbox`).
+  - Copy-paste Antigravity (Gemini) & OpenAI Codex (ChatGPT) configs + drop-in campaign GM session template in `docs/MCP_SETUP.md`.
+- **In-VTT AI GM Dock & Live Signal Reactions (`apps/web`)**:
+  - `AiGmPanel.tsx`: Autonomy mode selector (`Autonomous GM` / `Confirm Mechanics` / `Co-GM Copilot`), Pending Confirmations Approve/Reject queue, Direct Gemini/OpenAI/Mock turn runner, Player Turn Inbox preview, collapsible GM Tool Trace Inspector with rule citations & 1-click Undo, and quick MCP setup config drawer.
+  - `App.tsx`: Real-time handling of `ws.signal` frames to pan/ping the PixiJS map, enqueue per-NPC TTS narration, and pop the Digital/Physical roll prompt modal.
 
 ### Verification Results
-- `pnpm build`: PASS (6/6 workspaces compiled; Vite production bundle built cleanly).
+- `pnpm build`: PASS (6/6 workspaces compiled; Vite production bundle clean).
 - `pnpm typecheck`: PASS (6/6 workspaces, strict TS).
-- `pnpm lint`: PASS (84 files checked by Biome, 0 errors).
-- `pnpm test`: PASS (**12 test files, 23/23 tests green**):
-  - `apps/web`: synthetic gridded canvas auto-detection (60px exact fundamental) & `VoiceTtsController` queue tests.
-  - `apps/server`: `seedRoadsideAmbushDemo` + `viewAs=player` perspective masking integration test.
-- **Live Browser & Proxy E2E Verification (`http://localhost:5173` → `http://127.0.0.1:3001` with full 245 MB `pf1e.sqlite`)**:
-  - Verified zero initial 404s, Dexter's portrait loaded, PixiJS v8 2D battlemap framed cleanly with tokens/walls/door/secret door/PF1e lights, live `Shield +4` buff stacking (`AC 11 → 15`) + formula breakdown, Bag of Holding & Heavyload Belt encumbrance, Overland Hex Atlas SVG rendering, and live Vite-proxied `physical-roll` (`16 + 1 = 17 vs DC 15`), `loot.claim_currency` (`18 gp, 5 sp`), Compendium FTS search over 27,390 rules, and `viewAs=player` hiding the ambush scout, secret door, and GM secrets while keeping Dexter's *Pale Signet* channel visible.
+- `pnpm lint`: PASS (92 files checked by Biome, 0 errors).
+- `pnpm test`: PASS (**13 test files, 26/26 tests green**):
+  - `packages/ai-gm`: 40-tool catalog parity, 6 modular playbooks, case-insensitive `detectPrivateLeak`.
+  - `apps/mcp-server`: Live Streamable HTTP MCP client/server end-to-end test (`Client` + `StreamableHTTPClientTransport`) verifying 43-tool discovery, playbook resource reads, and live `vtt_health` + `lookup_pf1e_rule` tool calls.
+  - `apps/server`: Full Phase 4 integration test proving 2D perception snapshots, `move_token` wall/closed-door blocking + door-open legal move, PF1e spell/Grave Touch/Kingmaker lookups, loot/NPC/quest creation + 1-click Undo, `detectPrivateLeak` blocking Marek's `gm_only` bounty writ, strict *Pale Signet* actor-scoped whisper isolation, live ephemeral `tts_speak`/`camera_focus`/`square_ping`/`roll_request` signals, `Confirm Mechanics` pause/approval flow, and `waitForPlayerAction` inbox wakeup.
 
-### Handoff for Phase 4
-- Wire the **Native TypeScript MCP Server (`apps/mcp-server`)** over `stdio` and Streamable HTTP exposing the unified AI GM toolset, live 2D spatial + campaign perception snapshot builder, modular GM role playbooks, `detectPrivateLeak` guard, and optional direct Gemini / OpenAI API runner in `packages/ai-gm` so Antigravity (Gemini) and Codex (ChatGPT) can run Dexter's live campaign directly through the shared `CommandEngine`!
+### Handoff for Phase 5
+- Implement **Long-Horizon Campaign Memory, Chapter Compaction & Overland Hex Play** (`packages/ai-gm` + `apps/server` + `apps/web`): structured Chapter Summary compaction over `domain_events`, entity-linked episodic retrieval (so long campaigns stay crisp inside context limits), Overland Hex travel/foraging/random encounter & Kingdom Building reference hooks, and persistent campaign chronicle timeline!
