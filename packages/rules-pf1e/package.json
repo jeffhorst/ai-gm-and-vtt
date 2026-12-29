@@ -9,6 +9,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./por": {
+      "types": "./dist/por-importer.d.ts",
+      "import": "./dist/por-importer.js"
     }
   },
   "scripts": {

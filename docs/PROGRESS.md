@@ -3,8 +3,8 @@
 ## Phase Checklist
 
 - [x] **Phase 0**: Architecture Lock, Living Docs & Clean Monorepo Foundation *(Completed 2026-12-29)*
-- [ ] **Phase 1**: Unified SQLite State Engine, Party Gear, Encounter Blueprints & Hero Lab `.por` Importer *(Next)*
-- [ ] **Phase 2**: `pf1e.sqlite` Sidecar Adapter, HTML Enricher & Deterministic PF1e Engine
+- [x] **Phase 1**: Unified SQLite State Engine, Party Gear, Encounter Blueprints & Hero Lab `.por` Importer *(Completed 2026-12-29)*
+- [ ] **Phase 2**: `pf1e.sqlite` Sidecar Adapter, HTML Enricher & Deterministic PF1e Engine *(Next)*
 - [ ] **Phase 3**: Docked 2D VTT (PixiJS v8), Integrated Atlas, Live Sheet, Party Gear, NPC Hub & Voice I/O
 - [ ] **Phase 4**: Native TypeScript MCP Server (Antigravity & Codex) + Optional Direct Gemini/OpenAI Mode
 - [ ] **Phase 5**: Long-Horizon Campaign Memory, Chapter Compaction & Overland Hex Play
@@ -14,25 +14,34 @@
 ---
 
 ## Phase 0 Verification Log (2026-12-29)
+- Delivered living docs (`VISION.md`, `LEGACY_AUDIT.md`, `ARCHITECTURE.md`, `PROGRESS.md`), 6-package All-TypeScript monorepo, Biome/Vitest tooling, `start.mjs`/`stop.mjs`/`start.ps1`/`stop.ps1`, and verified live server boot mounting real 245 MB `pf1e.sqlite` (`27,390` rules, `53,401` Codex nodes).
+
+---
+
+## Phase 1 Verification Log (2026-12-29)
 
 ### Delivered
-- **Living Docs**: `docs/VISION.md`, `docs/LEGACY_AUDIT.md`, `docs/ARCHITECTURE.md`, `docs/PROGRESS.md`.
-- **Clean All-TypeScript Monorepo** (`pnpm` native topological workspaces, strict TS, Biome, Vitest):
-  - `packages/domain` (`@aigm/domain`): Zod/TS schemas for VisibilityScope, `uiAttention`, 2D Scenes, Walls/Doors/Secret Doors, PF1e Lights, Atlas Hexes, Encounter Blueprints, Actors, Tokens, Containers/Inventory, NPC Dossiers, Quests, Faction Clocks, Idempotent Commands (`opId`), Domain Events, and `PendingRollRequest` (digital + physical dice).
-  - `packages/rules-pf1e` (`@aigm/rules-pf1e`): PF1e bonus types, canonical `PF1E_LIGHT_PRESETS`, `Pf1eCompendiumPort` read-only sidecar contract, and `abilityModifier()`.
-  - `packages/ai-gm` (`@aigm/ai-gm`): MCP-first `CORE_AI_GM_TOOLS` catalog, autonomy modes, role IDs, `LlmProviderAdapter` interface, and `detectPrivateLeak()`.
-  - `apps/server` (`@aigm/server`): Fastify v5 + WebSockets + Drizzle ORM + `better-sqlite3` (WAL `data/campaign.sqlite` + read-only `data/pf1e.sqlite` sidecar inspector) + `/api/health` + `/ws`.
-  - `apps/mcp-server` (`@aigm/mcp-server`): Native TypeScript MCP stdio server skeleton (`vtt_health`, `vtt_list_planned_tools`) targeting Antigravity & Codex.
-  - `apps/web` (`@aigm/web`): Docked React 19 + Vite 6 + Tailwind v4 workspace shell displaying live `/api/health` & `pf1e.sqlite` mount status.
-- **Ergonomics & Fixtures**: `scripts/start.mjs`, `scripts/stop.mjs`, `start.ps1`, `stop.ps1`, `.env.example`, `.gitignore` (protecting `data/*.sqlite`), and `fixtures/dexter/manifest.json`.
+- **`packages/domain`**:
+  - Full `CampaignState` schema (`scenes`, `maps`, `encounterBlueprints`, `atlasHexes`, `atlasRoutes`, `actors`, `tokens`, `containers`, `items`, `partyTreasury`, `lootDrops`, `npcs`, `quests`, `factions`, `combats`, `journals`, `chapters`, `channels`, `messages`).
+  - Pure command reducer [`applyCommandToState`](packages/domain/src/transitions.ts) supporting 31 validated commands across scenes, walls/doors, lights, fog, paint, map pins, encounter blueprints, Atlas hexes, actors/HP/resources/conditions, tokens, equipment/containers/party gear/loot drops, NPCs & attitudes, quests, faction clocks, combat, journals, and public/private channels — emitting structured `uiAttention` metadata on every event.
+  - Pure server-side visibility projections ([`projectCampaignForViewer`](packages/domain/src/visibility.ts) & [`projectEventForViewer`](packages/domain/src/visibility.ts)) enforcing `gm_only`, `party`, and `actor:<id>` scopes (including masking unrevealed secret doors as ordinary walls for players).
+- **`packages/rules-pf1e/por` (Browser-Safe Subpath Export)**:
+  - Pure-Node XXE-safe ZIP + XML Hero Lab `.por` importer (`xml-safe.ts`, `por-importer.ts`) blocking `DOCTYPE`/`ENTITY` payloads.
+  - Extracts full PF1e character stats, saves, AC, BAB/CMB/CMD, attacks, skills, feats, traits, opposition schools, prepared spells, currency, nested containers (`Bag of Holding I` with `ignoresContentWeight: true`, `Bandolier`, `Belt pouch`, `Saddlebags`), tracked daily resources (handling Hero Lab's `Turn Undead` `left="0"` quirk), nested `<minions>` (`Horse, light`), and background hooks (starter NPCs *Governor Hadrian Voss* & *Old Bram* + private `actor:<dexterId>` *Pale Signet of Nightshade* relic channel).
+- **`apps/server`**:
+  - Full 26-table Drizzle SQLite schema (`0.2.0-phase1`) with composite `(campaign_id, id)` primary keys for multi-campaign & restore safety.
+  - Idempotent SQLite `CommandEngine` (`opId` deduplication, transactional relational sync + history snapshots, Undo/Redo, audit log, JSON export/restore, online `sqlite.backup()`).
+  - Solo instant-GM + multi-user LAN `AuthService` (`scrypt` password hashing, session tokens, per-campaign member roles & assigned `actorIds`).
+  - Modular routes: `auth-routes.ts`, `campaign-routes.ts` (including `/import/por` & `/api/assets/:assetId`), and `ws-routes.ts` (visibility-filtered live event broadcasts + `sinceSeq` catch-up).
 
 ### Verification Results
-- `pnpm build`: PASS (6/6 workspaces compiled; Vite production bundle built in 1.03s).
+- `pnpm build`: PASS (6/6 workspaces compiled; Vite bundle clean, zero Node leaks into `apps/web`).
 - `pnpm typecheck`: PASS (6/6 workspaces, strict TS).
-- `pnpm lint`: PASS (41 files checked by Biome, 0 errors).
-- `pnpm test`: PASS (6 test files, 11/11 tests green).
-- **Live Server Boot & Sidecar Smoke Check**: Booted via `pnpm start`, queried `/api/health` against real 245 MB `pf1e.sqlite` -> returned `ok: true`, `campaignDb.ready: true`, `pf1eDb.mounted: true` (`rulesCount: 27390`, `codexNodesCount: 53401`), and stopped cleanly via `pnpm stop`.
+- `pnpm lint`: PASS (54 files checked by Biome, 0 errors, zero non-null assertions).
+- `pnpm test`: PASS (9 test files, 16/16 tests green):
+  - `packages/domain`: pure transitions & visibility masking (`gm_only`, secret doors, hidden tokens/combatants, `gmSecrets`, private `actor:<id>` whispers).
+  - `packages/rules-pf1e`: XXE attack rejection + exact `Dexter1.por` & `dexter_background.txt` verification against `fixtures/dexter/manifest.json`.
+  - `apps/server`: end-to-end Dexter `.por` + avatar + background import, container/party-stash transfers, `opId` replay idempotency, Undo/Redo, Atlas hex + Quest + Encounter Blueprint save/apply, JSON export/restore, SQLite online backup, and live multi-user LAN WebSocket visibility & 403 RBAC isolation.
 
-### Notes & Handoff for Phase 1
-- Native `pnpm -r` topological scripts are used instead of `turbo` (avoids a pnpm 12 shebang-less shim `ENOEXEC` issue and keeps builds leaner).
-- Phase 1 should expand `apps/server/src/db/schema.ts` into the full relational/event-sourced SQLite tables, implement pure state transitions + `CommandEngine.dispatch()` with `opId` idempotency, Undo/Redo, server-side Visibility Projections, and build the pure-Node XXE-safe Hero Lab `.por` importer inside `packages/rules-pf1e` verified against `Dexter1.por`, `dexter_avatar.jpg`, and `dexter_background.txt`.
+### Handoff for Phase 2
+- Build the read-only `pf1e.sqlite` sidecar adapter & custom overlay cache tables in `apps/server`, generate the schema-identical ~200 KB `fixtures/pf1e-test.sqlite` slice in git, implement deterministic HTML-to-structured enrichers (Bestiary statblocks, spells with empty `structured_json` like `Cause Fear`, and Conditions), and implement the full deterministic Pathfinder 1e Rules Engine (`stackTypedTerms`, live sheet recompute, *Heavyload Belt* + *Bag of Holding I* encumbrance, *Undead Master* HD control, digital + physical dice receipts, `5-10-5` 2D spatial/LOS/flanking/AoE, and PF1e `Daylight` vs `Darkness` lighting math).

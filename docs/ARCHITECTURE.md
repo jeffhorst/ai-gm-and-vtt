@@ -40,8 +40,9 @@ One authoritative TypeScript + Local SQLite engine serves three synchronized cli
 ## 3. Dual Local SQLite Storage Design
 
 1. **`data/campaign.sqlite` (Read/Write, WAL Mode, Drizzle ORM)**:
-   - Stores all mutable campaign state, event store (`domain_events` with `op_id` deduplication & `ui_attention_json`), snapshots, chapters, actors, containers/party gear, NPCs, quests, Atlas hexes, encounter blueprints, custom compendium overlays, and cached HTML-parsed statblocks.
-   - Kept lean so backups and LAN syncs are fast and portable.
+   - Stores all mutable campaign state across 26 tables (`users`, `sessions`, `campaigns`, `campaign_members`, `maps`, `scenes`, `encounter_blueprints`, `atlas_hexes`, `atlas_routes`, `actors`, `tokens`, `containers`, `items`, `party_treasury`, `loot_drops`, `npcs`, `quests`, `factions`, `combats`, `journals`, `chapters`, `channels`, `messages`, `domain_events`, `snapshots`, `audit_log`).
+   - All campaign-scoped entity tables use composite primary keys `(campaign_id, id)` so multiple campaigns and restored backups coexist cleanly in one SQLite file without ID collisions.
+   - Kept lean so online backups (`sqlite.backup()`) and JSON export/restore stay fast and portable.
 2. **`data/pf1e.sqlite` (Read-Only Sidecar, Gitignored)**:
    - Configured via `PF1E_DB_PATH` (defaults to `data/pf1e.sqlite`).
    - Houses the user's pre-built 245 MB Pathfinder 1e database:
@@ -50,6 +51,9 @@ One authoritative TypeScript + Local SQLite engine serves three synchronized cli
      - `pf1e_rules_fts` (FTS5 full-text index).
    - Never mutated by the application; custom overrides live in `campaign.sqlite`.
    - Phase 2 ships a schema-identical ~200 KB `fixtures/pf1e-test.sqlite` for fast offline CI testing.
+
+### Subpath Export Isolation (`@aigm/rules-pf1e/por`)
+- Pure browser-safe PF1e rules stay under `@aigm/rules-pf1e`, while the pure-Node ZIP/XML Hero Lab `.por` importer lives under `@aigm/rules-pf1e/por` so Node `zlib`/`crypto` built-ins never leak into `apps/web` browser bundles.
 
 ---
 

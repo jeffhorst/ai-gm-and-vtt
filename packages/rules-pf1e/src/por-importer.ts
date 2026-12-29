@@ -1,0 +1,739 @@
+import { createHash } from 'node:crypto';
+import { inflateRawSync } from 'node:zlib';
+import type {
+  AbilityScores,
+  Actor,
+  AttackEntry,
+  Container,
+  InventoryItem,
+  MessageChannel,
+  NpcDossier,
+  Pf1eSize,
+  SkillEntry,
+  SpellEntry,
+  TrackedResource,
+} from '@aigm/domain';
+import { type XmlNode, findChild, findChildren, findDescendant, parseXmlSafe } from './xml-safe.js';
+
+export interface PorArchiveEntry {
+  readonly name: string;
+  readonly bytes: Buffer;
+}
+
+export interface ParsedBackgroundHooks {
+  readonly bio: string;
+  readonly starterNpcs: readonly Omit<NpcDossier, 'campaignId'>[];
+  readonly relicChannelName: string | null;
+  readonly relicPersona: string | null;
+  readonly relicItemName: string | null;
+}
+
+export interface PorImportBundle {
+  readonly sha256: string;
+  readonly externalEntitiesBlocked: true;
+  readonly sourceGame: string;
+  readonly primaryActor: Actor;
+  readonly minions: readonly Actor[];
+  readonly containers: readonly Container[];
+  readonly items: readonly InventoryItem[];
+  readonly starterNpcs: readonly NpcDossier[];
+  readonly starterChannels: readonly MessageChannel[];
+}
+
+/**
+ * Pure-Node in-memory ZIP reader supporting store (0) and deflate (8).
+ */
+export function readZipEntries(zipBytes: Buffer): Map<string, Buffer> {
+  let eocdOffset = -1;
+  const minOffset = Math.max(0, zipBytes.length - 65558);
+  for (let i = zipBytes.length - 22; i >= minOffset; i -= 1) {
+    if (zipBytes.readUInt32LE(i) === 0x06054b50) {
+      eocdOffset = i;
+      break;
+    }
+  }
+  if (eocdOffset < 0) {
+    throw new Error('Invalid .por archive: ZIP End of Central Directory signature not found.');
+  }
+
+  const totalEntries = zipBytes.readUInt16LE(eocdOffset + 10);
+  let cdOffset = zipBytes.readUInt32LE(eocdOffset + 16);
+  const entries = new Map<string, Buffer>();
+
+  for (let i = 0; i < totalEntries; i += 1) {
+    if (cdOffset + 46 > zipBytes.length || zipBytes.readUInt32LE(cdOffset) !== 0x02014b50) {
+      break;
+    }
+    const compression = zipBytes.readUInt16LE(cdOffset + 10);
+    const compressedSize = zipBytes.readUInt32LE(cdOffset + 20);
+    const nameLen = zipBytes.readUInt16LE(cdOffset + 28);
+    const extraLen = zipBytes.readUInt16LE(cdOffset + 30);
+    const commentLen = zipBytes.readUInt16LE(cdOffset + 32);
+    const localHeaderOffset = zipBytes.readUInt32LE(cdOffset + 42);
+    const name = zipBytes.subarray(cdOffset + 46, cdOffset + 46 + nameLen).toString('utf8');
+    cdOffset += 46 + nameLen + extraLen + commentLen;
+
+    if (name.endsWith('/')) continue;
+
+    const lNameLen = zipBytes.readUInt16LE(localHeaderOffset + 26);
+    const lExtraLen = zipBytes.readUInt16LE(localHeaderOffset + 28);
+    const dataStart = localHeaderOffset + 30 + lNameLen + lExtraLen;
+    const rawSlice = zipBytes.subarray(dataStart, dataStart + compressedSize);
+
+    if (compression === 0) {
+      entries.set(name, Buffer.from(rawSlice));
+    } else if (compression === 8) {
+      entries.set(name, inflateRawSync(rawSlice));
+    } else {
+      throw new Error(`Unsupported ZIP compression method ${compression} for ${name}.`);
+    }
+  }
+
+  return entries;
+}
+
+function slugify(value: string): string {
+  return value
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 48);
+}
+
+function parseSignedInt(raw: string | undefined, fallback = 0): number {
+  if (!raw) return fallback;
+  const match = raw.match(/-?\d+/);
+  return match ? Number.parseInt(match[0], 10) : fallback;
+}
+
+function parseFloatSafe(raw: string | undefined, fallback = 0): number {
+  if (!raw) return fallback;
+  const cleaned = raw.replace(/,/g, '');
+  const match = cleaned.match(/-?\d+(\.\d+)?/);
+  return match ? Number.parseFloat(match[0]) : fallback;
+}
+
+function normalizeSize(raw: string | undefined): Pf1eSize {
+  const allowed: Pf1eSize[] = [
+    'Fine',
+    'Diminutive',
+    'Tiny',
+    'Small',
+    'Medium',
+    'Large',
+    'Huge',
+    'Gargantuan',
+    'Colossal',
+  ];
+  const found = allowed.find((s) => s.toLowerCase() === (raw ?? '').toLowerCase());
+  return found ?? 'Medium';
+}
+
+function normalizeAlignment(raw: string | undefined): string {
+  const map: Record<string, string> = {
+    'lawful good': 'LG',
+    'neutral good': 'NG',
+    'chaotic good': 'CG',
+    'lawful neutral': 'LN',
+    neutral: 'N',
+    'chaotic neutral': 'CN',
+    'lawful evil': 'LE',
+    'neutral evil': 'NE',
+    'chaotic evil': 'CE',
+  };
+  const key = (raw ?? '').trim().toLowerCase();
+  return map[key] ?? raw ?? 'N';
+}
+
+function mapAbilityAbbr(raw: string | undefined): keyof AbilityScores {
+  const key = (raw ?? '').trim().toLowerCase();
+  if (key.startsWith('str')) return 'str';
+  if (key.startsWith('dex')) return 'dex';
+  if (key.startsWith('con')) return 'con';
+  if (key.startsWith('int')) return 'int';
+  if (key.startsWith('wis')) return 'wis';
+  if (key.startsWith('cha')) return 'cha';
+  return 'int';
+}
+
+function isContainerItemName(name: string): { isContainer: boolean; ignoresWeight: boolean } {
+  const lower = name.toLowerCase();
+  if (lower.includes('bag of holding') || lower.includes('handy haversack')) {
+    return { isContainer: true, ignoresWeight: true };
+  }
+  if (
+    lower.includes('bandolier') ||
+    lower.includes('belt pouch') ||
+    lower.includes('saddlebags') ||
+    lower.includes('backpack') ||
+    lower.includes('sack') ||
+    lower.includes('chest')
+  ) {
+    return { isContainer: true, ignoresWeight: false };
+  }
+  return { isContainer: false, ignoresWeight: false };
+}
+
+function stripContainerCountSuffix(name: string): string {
+  return name.replace(/\s*\(\d+\s*@\s*[\d.]+\s*lbs?\)|\s*\(empty\)/gi, '').trim();
+}
+
+function detectEquippedSlot(name: string): string | null {
+  const lower = name.toLowerCase();
+  if (lower.includes('belt') && !lower.includes('pouch')) return 'belt';
+  if (lower.includes('ring')) return 'ring';
+  if (lower.includes('cloak') || lower.includes('cape')) return 'shoulders';
+  if (lower.includes('amulet') || lower.includes('necklace')) return 'neck';
+  if (lower.includes('boots')) return 'feet';
+  if (lower.includes('headband') || lower.includes('crown')) return 'headband';
+  if (lower.includes('armor') || lower.includes('chain') || lower.includes('leather'))
+    return 'armor';
+  return null;
+}
+
+function parseCharacterNode(params: {
+  charNode: XmlNode;
+  campaignId: string;
+  actorId: string;
+  kind: Actor['kind'];
+  ownerActorId: string | null;
+  avatarAssetId: string | null;
+  bio: string;
+}): {
+  actor: Actor;
+  containers: Container[];
+  items: InventoryItem[];
+} {
+  const { charNode, campaignId, actorId, kind, ownerActorId, avatarAssetId, bio } = params;
+  const name = charNode.attrs.name || 'Unnamed Character';
+
+  const raceNode = findChild(charNode, 'race');
+  const alignNode = findChild(charNode, 'alignment');
+  const sizeNode = findChild(charNode, 'size');
+  const classesNode = findChild(charNode, 'classes');
+  const healthNode = findChild(charNode, 'health');
+  const acNode = findChild(charNode, 'armorclass');
+  const maneuversNode = findChild(charNode, 'maneuvers');
+  const initNode = findChild(charNode, 'initiative');
+  const attackNode = findChild(charNode, 'attack');
+  const movementNode = findChild(charNode, 'movement');
+  const speedNode = findChild(movementNode, 'speed');
+  const moneyNode = findChild(charNode, 'money');
+  const sensesNode = findChild(charNode, 'senses');
+
+  // Vision detection
+  let visionMode: Actor['visionMode'] = 'normal';
+  let darkvisionFt = 0;
+  for (const sense of findChildren(sensesNode, 'special')) {
+    const sn = (sense.attrs.name ?? '').toLowerCase();
+    if (sn.includes('darkvision')) {
+      visionMode = 'darkvision';
+      darkvisionFt = Math.max(darkvisionFt, parseSignedInt(sense.attrs.name, 60));
+    } else if (sn.includes('low-light') && visionMode === 'normal') {
+      visionMode = 'low-light';
+    }
+  }
+
+  // Abilities
+  const abilities: AbilityScores = { str: 10, dex: 10, con: 10, int: 10, wis: 10, cha: 10 };
+  const attrsNode = findChild(charNode, 'attributes');
+  for (const attr of findChildren(attrsNode, 'attribute')) {
+    const key = mapAbilityAbbr(attr.attrs.name);
+    const valNode = findChild(attr, 'attrvalue');
+    abilities[key] = parseSignedInt(valNode?.attrs.modified ?? valNode?.attrs.base, 10);
+  }
+
+  // Saves
+  const savesNode = findChild(charNode, 'saves');
+  const saveNotes: string[] = [];
+  let fort = 0;
+  let ref = 0;
+  let will = 0;
+  for (const save of findChildren(savesNode, 'save')) {
+    const abbr = (save.attrs.abbr ?? '').toLowerCase();
+    const total = parseSignedInt(save.attrs.save, 0);
+    if (abbr === 'fort') fort = total;
+    else if (abbr === 'ref') ref = total;
+    else if (abbr === 'will') will = total;
+    const sit = findChild(save, 'situationalmodifiers')?.attrs.text;
+    if (sit) saveNotes.push(sit);
+  }
+  const allSavesSit = findChild(findChild(savesNode, 'allsaves'), 'situationalmodifiers')?.attrs
+    .text;
+  if (allSavesSit) saveNotes.push(allSavesSit);
+
+  // Attacks
+  const attacks: AttackEntry[] = [];
+  const meleeNode = findChild(charNode, 'melee');
+  for (const w of findChildren(meleeNode, 'weapon')) {
+    const wName = w.attrs.name || 'Weapon';
+    attacks.push({
+      id: `${actorId}-atk-${slugify(wName)}`,
+      name: wName,
+      kind: 'melee',
+      attackBonus: w.attrs.attack || '+0',
+      damage: w.attrs.damage || '1d4',
+      crit: w.attrs.crit || '20/x2',
+      damageType: w.attrs.typetext || '',
+    });
+  }
+  const rangedNode = findChild(charNode, 'ranged');
+  for (const w of findChildren(rangedNode, 'weapon')) {
+    const wName = w.attrs.name || 'Ranged Weapon';
+    attacks.push({
+      id: `${actorId}-ratk-${slugify(wName)}`,
+      name: wName,
+      kind: 'ranged',
+      attackBonus: w.attrs.attack || '+0',
+      damage: w.attrs.damage || '1d4',
+      crit: w.attrs.crit || '20/x2',
+      damageType: w.attrs.typetext || '',
+    });
+  }
+
+  // Skills
+  const skills: SkillEntry[] = [];
+  const skillsNode = findChild(charNode, 'skills');
+  for (const sk of findChildren(skillsNode, 'skill')) {
+    const skName = sk.attrs.name;
+    if (!skName) continue;
+    skills.push({
+      name: skName,
+      total: parseSignedInt(sk.attrs.value, 0),
+      ranks: parseSignedInt(sk.attrs.ranks, 0),
+      ability: mapAbilityAbbr(sk.attrs.attrname),
+      classSkill: sk.attrs.classskill === 'yes',
+      situational: findChild(sk, 'situationalmodifiers')?.attrs.text ?? '',
+    });
+  }
+
+  // Feats, Traits, Languages
+  const feats = findChildren(findChild(charNode, 'feats'), 'feat')
+    .filter((f) => f.attrs.profgroup !== 'yes')
+    .map((f) => f.attrs.name ?? '')
+    .filter(Boolean);
+
+  const traits = findChildren(findChild(charNode, 'traits'), 'trait')
+    .map((t) => t.attrs.name ?? '')
+    .filter(Boolean);
+
+  const languages = findChildren(findChild(charNode, 'languages'), 'language')
+    .map((l) => l.attrs.name ?? '')
+    .filter(Boolean);
+
+  // Special abilities & Opposition schools
+  const specialAbilities: string[] = [];
+  const oppositionSchools: string[] = [];
+  const otherSpecials = [
+    ...findChildren(findChild(charNode, 'spelllike'), 'special'),
+    ...findChildren(findChild(charNode, 'otherspecials'), 'special'),
+  ];
+  for (const sp of otherSpecials) {
+    const spName = sp.attrs.name ?? '';
+    if (spName) specialAbilities.push(spName);
+    const desc = findChild(sp, 'description')?.text ?? '';
+    const oppMatch = desc.match(/spend 2 slots to cast spells from the ([A-Za-z]+) school/i);
+    if (oppMatch?.[1] && !oppositionSchools.includes(oppMatch[1])) {
+      oppositionSchools.push(oppMatch[1]);
+    }
+  }
+
+  // Prepared spells & caster level
+  let casterLevel = 0;
+  const spellsPrepared: SpellEntry[] = [];
+  for (const sp of findChildren(findChild(charNode, 'spellsmemorized'), 'spell')) {
+    const spName = sp.attrs.name ?? '';
+    if (!spName) continue;
+    const cl = parseSignedInt(sp.attrs.casterlevel, 0);
+    casterLevel = Math.max(casterLevel, cl);
+    const unlimited = sp.attrs.unlimited === 'yes';
+    spellsPrepared.push({
+      id: `${actorId}-spell-${slugify(spName)}-${sp.attrs.level ?? '0'}`,
+      name: spName,
+      level: parseSignedInt(sp.attrs.level, 0),
+      school: sp.attrs.schooltext ?? '',
+      saveDc: sp.attrs.dc ? parseSignedInt(sp.attrs.dc) : null,
+      saveText: sp.attrs.savetext ?? sp.attrs.save ?? '',
+      spellResistance: sp.attrs.resisttext ?? sp.attrs.resist ?? '',
+      castingTime: sp.attrs.casttime ?? '1 standard action',
+      range: sp.attrs.range ?? '',
+      duration: sp.attrs.duration ?? '',
+      castsLeft: unlimited ? 1 : parseSignedInt(sp.attrs.castsleft, 1),
+      unlimited,
+      compendiumSlug: null,
+    });
+  }
+
+  const intMod = Math.floor((abilities.int - 10) / 2);
+  const concentrationMod = casterLevel > 0 ? casterLevel + intMod : 0;
+
+  // Tracked resources (handles Hero Lab Turn Undead quirk where used=0, left=0, max=7)
+  const trackedResources: TrackedResource[] = [];
+  const chargeMap = new Map<string, { current: number; max: number }>();
+  for (const tr of findChildren(findChild(charNode, 'trackedresources'), 'trackedresource')) {
+    const trName = tr.attrs.name ?? '';
+    if (!trName) continue;
+    const max = parseSignedInt(tr.attrs.max, 0);
+    const used = parseSignedInt(tr.attrs.used, 0);
+    const rawLeft = parseSignedInt(tr.attrs.left, 0);
+    const current = rawLeft === 0 && used === 0 && max > 0 ? max : Math.max(0, max - used);
+    const lower = trName.toLowerCase();
+    const resetOn: TrackedResource['resetOn'] =
+      lower.includes('/day') || lower.includes('arcane bond') || lower.includes('turn undead')
+        ? 'daily'
+        : lower.includes('potion') ||
+            lower.includes('ration') ||
+            lower.includes('wand') ||
+            lower.includes('water')
+          ? 'consumable'
+          : 'manual';
+
+    trackedResources.push({
+      id: `${actorId}-res-${slugify(trName)}`,
+      name: trName,
+      current,
+      max,
+      resetOn,
+    });
+    chargeMap.set(lower, { current, max });
+  }
+
+  // Containers & Inventory items
+  const containers: Container[] = [];
+  const items: InventoryItem[] = [];
+  const seenItemNames = new Set<string>();
+
+  const processItemNodes = (nodes: XmlNode[], isMagic: boolean) => {
+    for (const node of nodes) {
+      const rawName = node.attrs.name ?? '';
+      if (!rawName) continue;
+      const cleanName = stripContainerCountSuffix(rawName);
+      const qty = Math.max(1, parseSignedInt(node.attrs.quantity, 1));
+      const weightVal = parseFloatSafe(findChild(node, 'weight')?.attrs.value, 0);
+      const costVal = parseFloatSafe(findChild(node, 'cost')?.attrs.value, 0);
+      const weightEachLb = qty > 0 ? Number((weightVal / qty).toFixed(2)) : weightVal;
+      const valueGp = qty > 0 ? Number((costVal / qty).toFixed(2)) : costVal;
+
+      const contInfo = isContainerItemName(cleanName);
+      if (contInfo.isContainer) {
+        containers.push({
+          id: `${actorId}-cont-${slugify(cleanName)}`,
+          ownerActorId: actorId,
+          parentContainerId: null,
+          name: cleanName,
+          ignoresContentWeight: contInfo.ignoresWeight,
+          maxWeightLb: cleanName.toLowerCase().includes('bag of holding i') ? 250 : null,
+          baseWeightLb: weightVal,
+        });
+      }
+
+      const lower = cleanName.toLowerCase();
+      if (seenItemNames.has(lower)) continue;
+      seenItemNames.add(lower);
+
+      const trackedCharges = lower.includes('wand') ? chargeMap.get(lower) : undefined;
+      items.push({
+        id: `${actorId}-item-${slugify(cleanName)}`,
+        name: cleanName,
+        ownerActorId: actorId,
+        containerId: null,
+        equippedSlot: detectEquippedSlot(cleanName),
+        quantity: qty,
+        charges: trackedCharges ? trackedCharges.current : null,
+        maxCharges: trackedCharges ? trackedCharges.max : null,
+        weightEachLb,
+        valueGp,
+        identified: true,
+        isMagic,
+        compendiumSlug: null,
+        notes: '',
+      });
+    }
+  };
+
+  processItemNodes(findChildren(findChild(charNode, 'magicitems'), 'item'), true);
+  processItemNodes(findChildren(findChild(charNode, 'gear'), 'item'), false);
+
+  // Also include melee/ranged weapons as inventory items if not already listed
+  for (const w of [...findChildren(meleeNode, 'weapon'), ...findChildren(rangedNode, 'weapon')]) {
+    const wName = w.attrs.name ?? '';
+    if (!wName || seenItemNames.has(wName.toLowerCase())) continue;
+    seenItemNames.add(wName.toLowerCase());
+    items.push({
+      id: `${actorId}-item-${slugify(wName)}`,
+      name: wName,
+      ownerActorId: actorId,
+      containerId: null,
+      equippedSlot: w.attrs.equipped ? 'weapon' : null,
+      quantity: Math.max(1, parseSignedInt(w.attrs.quantity, 1)),
+      charges: null,
+      maxCharges: null,
+      weightEachLb: parseFloatSafe(findChild(w, 'weight')?.attrs.value, 0),
+      valueGp: parseFloatSafe(findChild(w, 'cost')?.attrs.value, 0),
+      identified: true,
+      isMagic: false,
+      compendiumSlug: null,
+      notes: '',
+    });
+  }
+
+  const hpMax = Math.max(1, parseSignedInt(healthNode?.attrs.hitpoints, 1));
+  const hpCurrent = parseSignedInt(healthNode?.attrs.currenthp, hpMax);
+
+  const actor: Actor = {
+    id: actorId,
+    campaignId,
+    name,
+    kind,
+    ownerActorId,
+    race: raceNode?.attrs.name ?? '',
+    alignment: normalizeAlignment(alignNode?.attrs.name),
+    classSummary: classesNode?.attrs.summary ?? charNode.attrs.type ?? '',
+    level: parseSignedInt(classesNode?.attrs.level, 1),
+    size: normalizeSize(sizeNode?.attrs.name),
+    visionMode,
+    darkvisionFt,
+    speedFt: parseSignedInt(speedNode?.attrs.value, 30),
+    hpCurrent,
+    hpMax,
+    ac: {
+      normal: parseSignedInt(acNode?.attrs.ac, 10),
+      touch: parseSignedInt(acNode?.attrs.touch, 10),
+      flatFooted: parseSignedInt(acNode?.attrs.flatfooted, 10),
+    },
+    saves: {
+      fort,
+      ref,
+      will,
+      notes: saveNotes,
+    },
+    bab: parseSignedInt(attackNode?.attrs.baseattack, 0),
+    cmb: parseSignedInt(maneuversNode?.attrs.cmb, 0),
+    cmd: parseSignedInt(maneuversNode?.attrs.cmd, 10),
+    initiativeMod: parseSignedInt(initNode?.attrs.total, 0),
+    casterLevel,
+    concentrationMod,
+    abilities,
+    attacks,
+    skills,
+    feats,
+    traits,
+    languages,
+    specialAbilities,
+    oppositionSchools,
+    spellsPrepared,
+    spellsKnown: [],
+    trackedResources,
+    conditions: [],
+    currency: {
+      pp: parseSignedInt(moneyNode?.attrs.pp, 0),
+      gp: parseSignedInt(moneyNode?.attrs.gp, 0),
+      sp: parseSignedInt(moneyNode?.attrs.sp, 0),
+      cp: parseSignedInt(moneyNode?.attrs.cp, 0),
+    },
+    bio,
+    avatarAssetId,
+    visibility: 'party',
+  };
+
+  return { actor, containers, items };
+}
+
+/**
+ * Extracts structured campaign hooks (starter NPCs & intelligent relic channel) from a
+ * plain-text character background file such as dexter_background.txt.
+ */
+export function parseCharacterBackground(backgroundText: string): ParsedBackgroundHooks {
+  const bio = backgroundText.trim();
+  const starterNpcs: Omit<NpcDossier, 'campaignId'>[] = [];
+
+  // Detect Governor / named antagonist
+  const govMatch = bio.match(/Governor\s+([A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)/);
+  if (govMatch?.[1]) {
+    const fullName = `Governor ${govMatch[1]}`;
+    starterNpcs.push({
+      id: `npc-${slugify(fullName)}`,
+      name: fullName,
+      actorId: null,
+      factionId: null,
+      locationSiteId: null,
+      attitude: 'hostile',
+      voiceProfileId: 'aristocrat-cold',
+      publicSummary: 'Provincial governor responsible for the ruin of House Nightshade.',
+      gmSecrets: 'Knowingly burned the proof of Aldous Nightshade innocence out of pride.',
+      history: [],
+      visibility: 'party',
+    });
+  }
+
+  // Detect loyal steward (e.g., Old Bram)
+  const bramMatch = bio.match(/\b(Old Bram)\b/);
+  if (bramMatch?.[1]) {
+    starterNpcs.push({
+      id: `npc-${slugify(bramMatch[1])}`,
+      name: bramMatch[1],
+      actorId: null,
+      factionId: null,
+      locationSiteId: null,
+      attitude: 'helpful',
+      voiceProfileId: 'elder-steward',
+      publicSummary:
+        'Longtime family steward who salvaged ancestral gold and the heirloom signet before drawing patrols away.',
+      gmSecrets: 'Fate after drawing the provincial patrol east remains unknown.',
+      history: [],
+      visibility: 'party',
+    });
+  }
+
+  // Detect Intelligent Heirloom section
+  let relicItemName: string | null = null;
+  let relicPersona: string | null = null;
+  let relicChannelName: string | null = null;
+
+  const relicHeader = bio.match(/Intelligent Heirloom:\s*([^\r\n(]+)/i);
+  if (relicHeader?.[1]) {
+    relicItemName = relicHeader[1].trim();
+    relicChannelName = relicItemName;
+  }
+
+  const personaMatch = bio.match(/echoes of\s+([A-Z][a-z]+(?:\s+[A-Z][a-z]+){1,2})/i);
+  if (personaMatch?.[1]) {
+    relicPersona = personaMatch[1].trim();
+  }
+
+  return {
+    bio,
+    starterNpcs,
+    relicChannelName,
+    relicPersona,
+    relicItemName,
+  };
+}
+
+/**
+ * Pure-Node XXE-safe Hero Lab Classic .por importer.
+ * Extracts the primary PC, nested <minions>, containers, inventory, tracked resources,
+ * prepared spells, and optional background hooks (NPCs + private intelligent relic channel).
+ */
+export function importHeroLabPor(params: {
+  porBytes: Buffer;
+  campaignId: string;
+  avatarAssetId?: string | null;
+  backgroundText?: string;
+}): PorImportBundle {
+  const { porBytes, campaignId, avatarAssetId = null, backgroundText = '' } = params;
+  const sha256 = createHash('sha256').update(porBytes).digest('hex');
+  const entries = readZipEntries(porBytes);
+
+  let sourceGame = 'Pathfinder Roleplaying Game';
+  const indexBuf = entries.get('index.xml');
+  if (indexBuf) {
+    const indexDoc = parseXmlSafe(indexBuf.toString('utf8'));
+    const gameNode = findDescendant(indexDoc, 'game');
+    if (gameNode?.attrs.name) sourceGame = gameNode.attrs.name;
+  }
+
+  const xmlEntry = [...entries.entries()].find(
+    ([path]) => path.startsWith('statblocks_xml/') && path.endsWith('.xml'),
+  );
+  if (!xmlEntry) {
+    throw new Error('No statblocks_xml/*.xml found inside .por portfolio.');
+  }
+
+  const statDoc = parseXmlSafe(xmlEntry[1].toString('utf8'));
+  const publicNode = findDescendant(statDoc, 'public') ?? statDoc;
+  const primaryCharNode =
+    findChild(publicNode, 'character') ?? findDescendant(statDoc, 'character');
+  if (!primaryCharNode) {
+    throw new Error('No <character> element found in Hero Lab XML statblock.');
+  }
+
+  const bgHooks = backgroundText ? parseCharacterBackground(backgroundText) : null;
+  const primaryActorId = `actor-${slugify(primaryCharNode.attrs.name ?? 'hero')}`;
+
+  const parsedPrimary = parseCharacterNode({
+    charNode: primaryCharNode,
+    campaignId,
+    actorId: primaryActorId,
+    kind: 'pc',
+    ownerActorId: null,
+    avatarAssetId,
+    bio: bgHooks?.bio ?? '',
+  });
+
+  const containers: Container[] = [...parsedPrimary.containers];
+  const items: InventoryItem[] = [...parsedPrimary.items];
+  const minions: Actor[] = [];
+
+  // Recursively import nested <minions><character> entries (e.g., Dexter's Horse, light!)
+  const minionsNode = findChild(primaryCharNode, 'minions');
+  for (const minionNode of findChildren(minionsNode, 'character')) {
+    const minionName = minionNode.attrs.name ?? 'Minion';
+    const minionId = `${primaryActorId}-minion-${slugify(minionName)}`;
+    const parsedMinion = parseCharacterNode({
+      charNode: minionNode,
+      campaignId,
+      actorId: minionId,
+      kind: 'minion',
+      ownerActorId: primaryActorId,
+      avatarAssetId: null,
+      bio: '',
+    });
+    minions.push(parsedMinion.actor);
+    containers.push(...parsedMinion.containers);
+    items.push(...parsedMinion.items);
+  }
+
+  const starterNpcs: NpcDossier[] = (bgHooks?.starterNpcs ?? []).map((npc) => ({
+    ...npc,
+    campaignId,
+  }));
+
+  const starterChannels: MessageChannel[] = [];
+  if (bgHooks?.relicChannelName) {
+    starterChannels.push({
+      id: `chan-relic-${slugify(bgHooks.relicChannelName)}`,
+      campaignId,
+      name: bgHooks.relicChannelName,
+      kind: 'relic',
+      visibility: `actor:${primaryActorId}`,
+    });
+
+    // Attach intelligent heirloom note to the Arcane Bond ring if present, or add it as a ring item
+    const existingRing = items.find(
+      (i) => i.ownerActorId === primaryActorId && i.equippedSlot === 'ring',
+    );
+    if (existingRing) {
+      existingRing.notes = `Intelligent Heirloom: ${bgHooks.relicItemName}${bgHooks.relicPersona ? ` (${bgHooks.relicPersona})` : ''}`;
+    } else if (bgHooks.relicItemName) {
+      items.push({
+        id: `${primaryActorId}-item-${slugify(bgHooks.relicItemName)}`,
+        name: bgHooks.relicItemName,
+        ownerActorId: primaryActorId,
+        containerId: null,
+        equippedSlot: 'ring',
+        quantity: 1,
+        charges: null,
+        maxCharges: null,
+        weightEachLb: 0,
+        valueGp: 0,
+        identified: true,
+        isMagic: true,
+        compendiumSlug: null,
+        notes: bgHooks.relicPersona ? `Persona: ${bgHooks.relicPersona}` : '',
+      });
+    }
+  }
+
+  return {
+    sha256,
+    externalEntitiesBlocked: true,
+    sourceGame,
+    primaryActor: parsedPrimary.actor,
+    minions,
+    containers,
+    items,
+    starterNpcs,
+    starterChannels,
+  };
+}

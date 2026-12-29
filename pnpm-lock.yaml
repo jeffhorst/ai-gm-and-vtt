@@ -230,6 +230,9 @@ importers:
       fastify:
         specifier: ^5.3.2
         version: 5.12.10
+      zod:
+        specifier: ^3.24.4
+        version: 3.25.76
     devDependencies:
       '@types/better-sqlite3':
         specifier: ^7.6.13

@@ -3,25 +3,39 @@ import { RULESET_ID } from '@aigm/rules-pf1e';
 import cors from '@fastify/cors';
 import websocket from '@fastify/websocket';
 import Fastify, { type FastifyInstance } from 'fastify';
+import { AuthService } from './auth/auth-service.js';
 import { type CampaignDbHandle, inspectPf1eSidecar, openCampaignDb } from './db/sqlite.js';
+import { CommandEngine } from './engine/command-engine.js';
+import { registerAuthRoutes } from './routes/auth-routes.js';
+import { registerCampaignRoutes } from './routes/campaign-routes.js';
+import { registerWsRoutes } from './routes/ws-routes.js';
 
 export interface ServerConfig {
   readonly campaignDbPath: string;
   readonly pf1eDbPath: string;
   readonly logger?: boolean;
+  readonly allowSoloFallback?: boolean;
 }
 
 export interface BuiltServer {
   readonly app: FastifyInstance;
   readonly campaignDb: CampaignDbHandle;
+  readonly auth: AuthService;
+  readonly engine: CommandEngine;
   close(): Promise<void>;
 }
 
 export async function buildServer(config: ServerConfig): Promise<BuiltServer> {
   const campaignDb = openCampaignDb(config.campaignDbPath);
   const pf1eStatus = inspectPf1eSidecar(config.pf1eDbPath);
+  const auth = new AuthService(campaignDb);
+  const engine = new CommandEngine(campaignDb);
+  const allowSoloFallback = config.allowSoloFallback ?? true;
 
-  const app = Fastify({ logger: config.logger ?? false });
+  const app = Fastify({
+    logger: config.logger ?? false,
+    bodyLimit: 25 * 1024 * 1024, // Supports .por archives + high-res avatar/map uploads
+  });
   await app.register(cors, { origin: true });
   await app.register(websocket);
 
@@ -32,7 +46,7 @@ export async function buildServer(config: ServerConfig): Promise<BuiltServer> {
 
     return {
       ok: true,
-      phase: 0,
+      phase: 1,
       ruleset: RULESET_ID,
       renderer: '2d-pixijs-v8',
       playMode: 'solo-plus-lan',
@@ -47,26 +61,15 @@ export async function buildServer(config: ServerConfig): Promise<BuiltServer> {
     };
   });
 
-  app.get('/ws', { websocket: true }, (socket) => {
-    socket.send(
-      JSON.stringify({
-        type: 'server.hello',
-        ruleset: RULESET_ID,
-        timestamp: new Date().toISOString(),
-      }),
-    );
-
-    socket.on('message', (raw: Buffer | ArrayBuffer | Buffer[]) => {
-      const text = raw.toString();
-      if (text === 'ping') {
-        socket.send(JSON.stringify({ type: 'pong', timestamp: new Date().toISOString() }));
-      }
-    });
-  });
+  registerAuthRoutes(app, auth, allowSoloFallback);
+  registerCampaignRoutes({ app, auth, engine, allowSoloFallback });
+  registerWsRoutes({ app, auth, engine, allowSoloFallback });
 
   return {
     app,
     campaignDb,
+    auth,
+    engine,
     async close() {
       await app.close();
       campaignDb.close();

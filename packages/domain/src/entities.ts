@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { EntityIdSchema, VisibilityScopeSchema } from './ids.js';
+import { EntityIdSchema, IsoTimestampSchema, VisibilityScopeSchema } from './ids.js';
 import { VisionModeSchema } from './scene.js';
 
 export const ActorKindSchema = z.enum(['pc', 'companion', 'minion', 'undead', 'npc', 'monster']);
@@ -28,6 +28,75 @@ export const AbilityScoresSchema = z.object({
 });
 export type AbilityScores = z.infer<typeof AbilityScoresSchema>;
 
+export const CurrencyPurseSchema = z.object({
+  pp: z.number().int().min(0).default(0),
+  gp: z.number().int().min(0).default(0),
+  sp: z.number().int().min(0).default(0),
+  cp: z.number().int().min(0).default(0),
+});
+export type CurrencyPurse = z.infer<typeof CurrencyPurseSchema>;
+
+export const ArmorClassSummarySchema = z.object({
+  normal: z.number().int().default(10),
+  touch: z.number().int().default(10),
+  flatFooted: z.number().int().default(10),
+});
+export type ArmorClassSummary = z.infer<typeof ArmorClassSummarySchema>;
+
+export const SavingThrowsSchema = z.object({
+  fort: z.number().int().default(0),
+  ref: z.number().int().default(0),
+  will: z.number().int().default(0),
+  notes: z.array(z.string()).default([]),
+});
+export type SavingThrows = z.infer<typeof SavingThrowsSchema>;
+
+export const AttackEntrySchema = z.object({
+  id: EntityIdSchema,
+  name: z.string().min(1),
+  kind: z.enum(['melee', 'ranged', 'special']).default('melee'),
+  attackBonus: z.string().default('+0'),
+  damage: z.string().default('1d4'),
+  crit: z.string().default('20/x2'),
+  damageType: z.string().default(''),
+});
+export type AttackEntry = z.infer<typeof AttackEntrySchema>;
+
+export const SkillEntrySchema = z.object({
+  name: z.string().min(1),
+  total: z.number().int(),
+  ranks: z.number().int().min(0).default(0),
+  ability: z.enum(['str', 'dex', 'con', 'int', 'wis', 'cha']).default('int'),
+  classSkill: z.boolean().default(false),
+  situational: z.string().default(''),
+});
+export type SkillEntry = z.infer<typeof SkillEntrySchema>;
+
+export const SpellEntrySchema = z.object({
+  id: EntityIdSchema,
+  name: z.string().min(1),
+  level: z.number().int().min(0).max(9),
+  school: z.string().default(''),
+  saveDc: z.number().int().nullable().default(null),
+  saveText: z.string().default(''),
+  spellResistance: z.string().default(''),
+  castingTime: z.string().default('1 standard action'),
+  range: z.string().default(''),
+  duration: z.string().default(''),
+  castsLeft: z.number().int().min(0).default(1),
+  unlimited: z.boolean().default(false),
+  compendiumSlug: z.string().nullable().default(null),
+});
+export type SpellEntry = z.infer<typeof SpellEntrySchema>;
+
+export const ActiveConditionSchema = z.object({
+  id: EntityIdSchema,
+  name: z.string().min(1),
+  remainingRounds: z.number().int().positive().nullable().default(null),
+  source: z.string().default(''),
+});
+export type ActiveCondition = z.infer<typeof ActiveConditionSchema>;
+
 export const TrackedResourceSchema = z.object({
   id: EntityIdSchema,
   name: z.string().min(1),
@@ -40,6 +109,7 @@ export type TrackedResource = z.infer<typeof TrackedResourceSchema>;
 export const ContainerSchema = z.object({
   id: EntityIdSchema,
   ownerActorId: EntityIdSchema.nullable(),
+  parentContainerId: EntityIdSchema.nullable().default(null),
   name: z.string().min(1),
   ignoresContentWeight: z.boolean().default(false),
   maxWeightLb: z.number().positive().nullable().default(null),
@@ -59,9 +129,24 @@ export const InventoryItemSchema = z.object({
   weightEachLb: z.number().min(0).default(0),
   valueGp: z.number().min(0).default(0),
   identified: z.boolean().default(true),
+  isMagic: z.boolean().default(false),
   compendiumSlug: z.string().nullable().default(null),
+  notes: z.string().default(''),
 });
 export type InventoryItem = z.infer<typeof InventoryItemSchema>;
+
+export const LootDropSchema = z.object({
+  id: EntityIdSchema,
+  campaignId: EntityIdSchema,
+  sceneId: EntityIdSchema.nullable().default(null),
+  title: z.string().min(1),
+  currency: CurrencyPurseSchema.default({}),
+  items: z.array(InventoryItemSchema).default([]),
+  claimed: z.boolean().default(false),
+  visibility: VisibilityScopeSchema.default('party'),
+  createdAt: IsoTimestampSchema,
+});
+export type LootDrop = z.infer<typeof LootDropSchema>;
 
 export const ActorSchema = z.object({
   id: EntityIdSchema,
@@ -69,14 +154,38 @@ export const ActorSchema = z.object({
   name: z.string().min(1),
   kind: ActorKindSchema,
   ownerActorId: EntityIdSchema.nullable().default(null),
+  race: z.string().default(''),
+  alignment: z.string().default('N'),
+  classSummary: z.string().default(''),
+  level: z.number().int().min(0).default(1),
   size: Pf1eSizeSchema.default('Medium'),
   visionMode: VisionModeSchema.default('normal'),
   darkvisionFt: z.number().int().min(0).default(0),
+  speedFt: z.number().int().min(0).default(30),
   hpCurrent: z.number().int(),
   hpMax: z.number().int().positive(),
+  ac: ArmorClassSummarySchema.default({}),
+  saves: SavingThrowsSchema.default({}),
+  bab: z.number().int().default(0),
+  cmb: z.number().int().default(0),
+  cmd: z.number().int().default(10),
+  initiativeMod: z.number().int().default(0),
+  casterLevel: z.number().int().min(0).default(0),
+  concentrationMod: z.number().int().default(0),
   abilities: AbilityScoresSchema,
+  attacks: z.array(AttackEntrySchema).default([]),
+  skills: z.array(SkillEntrySchema).default([]),
+  feats: z.array(z.string()).default([]),
+  traits: z.array(z.string()).default([]),
+  languages: z.array(z.string()).default([]),
+  specialAbilities: z.array(z.string()).default([]),
   oppositionSchools: z.array(z.string()).default([]),
+  spellsPrepared: z.array(SpellEntrySchema).default([]),
+  spellsKnown: z.array(SpellEntrySchema).default([]),
   trackedResources: z.array(TrackedResourceSchema).default([]),
+  conditions: z.array(ActiveConditionSchema).default([]),
+  currency: CurrencyPurseSchema.default({}),
+  bio: z.string().default(''),
   avatarAssetId: EntityIdSchema.nullable().default(null),
   visibility: VisibilityScopeSchema.default('party'),
 });
@@ -106,16 +215,26 @@ export const NpcAttitudeSchema = z.enum([
 ]);
 export type NpcAttitude = z.infer<typeof NpcAttitudeSchema>;
 
+export const NpcHistoryEntrySchema = z.object({
+  id: EntityIdSchema,
+  text: z.string().min(1),
+  visibility: VisibilityScopeSchema.default('party'),
+  occurredAt: IsoTimestampSchema,
+});
+export type NpcHistoryEntry = z.infer<typeof NpcHistoryEntrySchema>;
+
 export const NpcDossierSchema = z.object({
   id: EntityIdSchema,
   campaignId: EntityIdSchema,
   name: z.string().min(1),
   actorId: EntityIdSchema.nullable().default(null),
   factionId: EntityIdSchema.nullable().default(null),
+  locationSiteId: EntityIdSchema.nullable().default(null),
   attitude: NpcAttitudeSchema.default('indifferent'),
   voiceProfileId: z.string().nullable().default(null),
   publicSummary: z.string().default(''),
   gmSecrets: z.string().default(''),
+  history: z.array(NpcHistoryEntrySchema).default([]),
   visibility: VisibilityScopeSchema.default('party'),
 });
 export type NpcDossier = z.infer<typeof NpcDossierSchema>;
@@ -132,15 +251,24 @@ export const QuestStatusSchema = z.enum([
 ]);
 export type QuestStatus = z.infer<typeof QuestStatusSchema>;
 
+export const QuestObjectiveSchema = z.object({
+  id: EntityIdSchema,
+  text: z.string().min(1),
+  completed: z.boolean().default(false),
+});
+export type QuestObjective = z.infer<typeof QuestObjectiveSchema>;
+
 export const QuestSchema = z.object({
   id: EntityIdSchema,
   campaignId: EntityIdSchema,
   title: z.string().min(1),
   status: QuestStatusSchema.default('known'),
   summary: z.string().default(''),
+  objectives: z.array(QuestObjectiveSchema).default([]),
   linkedSiteId: EntityIdSchema.nullable().default(null),
   linkedNpcIds: z.array(EntityIdSchema).default([]),
   visibility: VisibilityScopeSchema.default('party'),
+  updatedAt: IsoTimestampSchema.optional(),
 });
 export type Quest = z.infer<typeof QuestSchema>;
 
@@ -154,3 +282,70 @@ export const FactionClockSchema = z.object({
   visibility: VisibilityScopeSchema.default('gm_only'),
 });
 export type FactionClock = z.infer<typeof FactionClockSchema>;
+
+export const CombatantSchema = z.object({
+  id: EntityIdSchema,
+  actorId: EntityIdSchema,
+  tokenId: EntityIdSchema.nullable().default(null),
+  name: z.string().min(1),
+  initiative: z.number(),
+  tieBreaker: z.number().default(0),
+  visibility: VisibilityScopeSchema.default('party'),
+});
+export type Combatant = z.infer<typeof CombatantSchema>;
+
+export const CombatEncounterSchema = z.object({
+  id: EntityIdSchema,
+  campaignId: EntityIdSchema,
+  sceneId: EntityIdSchema,
+  active: z.boolean().default(true),
+  round: z.number().int().min(1).default(1),
+  turnIndex: z.number().int().min(0).default(0),
+  combatants: z.array(CombatantSchema).default([]),
+});
+export type CombatEncounter = z.infer<typeof CombatEncounterSchema>;
+
+export const JournalEntrySchema = z.object({
+  id: EntityIdSchema,
+  campaignId: EntityIdSchema,
+  title: z.string().min(1),
+  kind: z.enum(['handout', 'note', 'lore', 'chronicle']).default('note'),
+  content: z.string().default(''),
+  revealed: z.boolean().default(true),
+  visibility: VisibilityScopeSchema.default('party'),
+  updatedAt: IsoTimestampSchema,
+});
+export type JournalEntry = z.infer<typeof JournalEntrySchema>;
+
+export const ChapterSummarySchema = z.object({
+  id: EntityIdSchema,
+  campaignId: EntityIdSchema,
+  title: z.string().min(1),
+  fromSeq: z.number().int().positive(),
+  toSeq: z.number().int().positive(),
+  summary: z.string().min(1),
+  visibility: VisibilityScopeSchema.default('party'),
+  createdAt: IsoTimestampSchema,
+});
+export type ChapterSummary = z.infer<typeof ChapterSummarySchema>;
+
+export const MessageChannelSchema = z.object({
+  id: EntityIdSchema,
+  campaignId: EntityIdSchema,
+  name: z.string().min(1),
+  kind: z.enum(['public', 'gm', 'whisper', 'relic']).default('public'),
+  visibility: VisibilityScopeSchema.default('party'),
+});
+export type MessageChannel = z.infer<typeof MessageChannelSchema>;
+
+export const ChatMessageSchema = z.object({
+  id: EntityIdSchema,
+  campaignId: EntityIdSchema,
+  channelId: EntityIdSchema,
+  senderName: z.string().min(1),
+  senderActorId: EntityIdSchema.nullable().default(null),
+  body: z.string().min(1),
+  visibility: VisibilityScopeSchema.default('party'),
+  createdAt: IsoTimestampSchema,
+});
+export type ChatMessage = z.infer<typeof ChatMessageSchema>;
