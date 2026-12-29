@@ -51,7 +51,7 @@ export async function buildServer(config: ServerConfig): Promise<BuiltServer> {
 
     return {
       ok: true,
-      phase: 2,
+      phase: 3,
       ruleset: RULESET_ID,
       renderer: '2d-pixijs-v8',
       playMode: 'solo-plus-lan',
@@ -67,7 +67,7 @@ export async function buildServer(config: ServerConfig): Promise<BuiltServer> {
   });
 
   registerAuthRoutes(app, auth, allowSoloFallback);
-  registerCampaignRoutes({ app, auth, engine, allowSoloFallback });
+  registerCampaignRoutes({ app, auth, engine, compendium, allowSoloFallback });
   registerCompendiumRoutes(app, compendium);
   registerRulesRoutes({ app, auth, engine, allowSoloFallback });
   registerWsRoutes({ app, auth, engine, allowSoloFallback });

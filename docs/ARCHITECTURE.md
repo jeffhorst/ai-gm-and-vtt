@@ -81,3 +81,13 @@ One authoritative TypeScript + Local SQLite engine serves three synchronized cli
   - `Dexter1.por` — Level 1 Human Necromancer Hero Lab portfolio (+ `Horse, light` minion).
   - `dexter_avatar.jpg` — Portrait & token artwork.
   - `dexter_background.txt` — Backstory, Governor Hadrian Voss intrigue, and *The Pale Signet of Nightshade* scaling intelligent relic.
+
+---
+
+## 6. Docked 2D VTT Client Architecture (`apps/web`)
+
+- **Single Source of Truth**: All persistent table mutations flow through `POST /api/campaigns/:id/commands`, `/rules/*`, `/maps`, `/spawn-monster`, or `/import/por`; the browser subscribes to `GET /ws/campaigns/:id?sinceSeq=<revision>` with debounced state refreshes so no client ever forks campaign state.
+- **2D Rendering Layer (`apps/web/src/vtt/BattlemapCanvas.tsx`)**: PixiJS v8 WebGL/Canvas2D renderer with auto-fit initial framing, pan/zoom, square/hex grids, paint annotations, 2D AoE templates, PF1e dynamic lighting circles, walls/doors/secret doors, portraits via `/api/assets/:assetId`, HP bars, active-turn halos, and 2D raycast LOS vision polygon fog masking.
+- **Overland & Docked Panels (`apps/web/src/components/`)**: SVG cartographic `AtlasHexView`, live-computed `CharacterSheetPanel`, `PartyGearPanel`, `NpcDirectoryPanel`, `QuestsPanel`, `CombatTrackerPanel`, `CompendiumPanel`, `ChatVoicePanel` (Web Speech STT + per-NPC `VoiceTtsController`), and `ImportModals` (`.por`, map auto-grid upload, physical die-face entry).
+- **GM ↔ Player Perspective Preview**: `GET /api/campaigns/:id/state?viewAs=player&actorId=<pcId>` allows a solo GM to verify server-enforced visibility masking (hiding `gm_only` tokens, unrevealed secret doors, and NPC GM secrets while preserving `actor:<pcId>` private relic channels).
+

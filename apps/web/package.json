@@ -12,6 +12,7 @@
   "dependencies": {
     "@aigm/domain": "workspace:*",
     "@aigm/rules-pf1e": "workspace:*",
+    "pixi.js": "^8.9.2",
     "react": "^19.1.0",
     "react-dom": "^19.1.0"
   },

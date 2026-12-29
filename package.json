@@ -15,7 +15,8 @@
     "lint": "biome check .",
     "lint:fix": "biome check --write .",
     "start": "node scripts/start.mjs",
-    "stop": "node scripts/stop.mjs"
+    "stop": "node scripts/stop.mjs",
+    "seed:demo": "pnpm --filter @aigm/server run seed:demo"
   },
   "devDependencies": {
     "@biomejs/biome": "^1.9.4",
