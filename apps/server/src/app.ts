@@ -8,10 +8,12 @@ import { AuthService } from './auth/auth-service.js';
 import { Pf1eCompendiumService } from './compendium/pf1e-compendium-service.js';
 import { type CampaignDbHandle, inspectPf1eSidecar, openCampaignDb } from './db/sqlite.js';
 import { CommandEngine } from './engine/command-engine.js';
+import { CampaignMemoryService } from './memory/campaign-memory-service.js';
 import { registerAiRoutes } from './routes/ai-routes.js';
 import { registerAuthRoutes } from './routes/auth-routes.js';
 import { registerCampaignRoutes } from './routes/campaign-routes.js';
 import { registerCompendiumRoutes } from './routes/compendium-routes.js';
+import { registerMemoryAndOverlandRoutes } from './routes/memory-overland-routes.js';
 import { registerRulesRoutes } from './routes/rules-routes.js';
 import { registerWsRoutes } from './routes/ws-routes.js';
 
@@ -28,6 +30,7 @@ export interface BuiltServer {
   readonly auth: AuthService;
   readonly engine: CommandEngine;
   readonly compendium: Pf1eCompendiumService;
+  readonly memory: CampaignMemoryService;
   readonly aiService: VttAiService;
   close(): Promise<void>;
 }
@@ -38,8 +41,9 @@ export async function buildServer(config: ServerConfig): Promise<BuiltServer> {
   const auth = new AuthService(campaignDb);
   const engine = new CommandEngine(campaignDb);
   const compendium = new Pf1eCompendiumService(config.pf1eDbPath, campaignDb);
+  const memory = new CampaignMemoryService(campaignDb, engine);
   const gmUser = auth.getSoloGmUser();
-  const aiService = new VttAiService(engine, compendium, gmUser.id);
+  const aiService = new VttAiService(engine, compendium, gmUser.id, memory);
   const allowSoloFallback = config.allowSoloFallback ?? true;
 
   const app = Fastify({
@@ -56,7 +60,7 @@ export async function buildServer(config: ServerConfig): Promise<BuiltServer> {
 
     return {
       ok: true,
-      phase: 4,
+      phase: 5,
       ruleset: RULESET_ID,
       renderer: '2d-pixijs-v8',
       playMode: 'solo-plus-lan',
@@ -75,6 +79,7 @@ export async function buildServer(config: ServerConfig): Promise<BuiltServer> {
   registerCampaignRoutes({ app, auth, engine, compendium, allowSoloFallback });
   registerCompendiumRoutes(app, compendium);
   registerRulesRoutes({ app, auth, engine, allowSoloFallback });
+  registerMemoryAndOverlandRoutes({ app, auth, engine, memory, allowSoloFallback });
   registerAiRoutes({ app, auth, aiService, allowSoloFallback });
   registerWsRoutes({ app, auth, engine, aiService, allowSoloFallback });
 
@@ -84,6 +89,7 @@ export async function buildServer(config: ServerConfig): Promise<BuiltServer> {
     auth,
     engine,
     compendium,
+    memory,
     aiService,
     async close() {
       aiService.dispose();

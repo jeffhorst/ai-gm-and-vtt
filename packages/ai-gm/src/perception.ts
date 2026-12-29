@@ -160,6 +160,21 @@ export interface LiveSceneSnapshot {
       surveyed: boolean;
     }>;
   };
+  readonly chapters: ReadonlyArray<{
+    readonly id: string;
+    readonly title: string;
+    readonly fromSeq: number;
+    readonly toSeq: number;
+    readonly summary: string;
+  }>;
+  readonly factionClocks: ReadonlyArray<{
+    readonly id: string;
+    readonly factionName: string;
+    readonly title: string;
+    readonly filledSegments: number;
+    readonly totalSegments: number;
+    readonly visibility: VisibilityScope;
+  }>;
   readonly pendingPlayerActions: readonly PlayerActionItem[];
   readonly pendingRollRequests: readonly PendingRollRequest[];
   readonly recentMessages: ReadonlyArray<{
@@ -463,6 +478,26 @@ export function buildLiveSceneSnapshot(params: {
         surveyed: h.surveyed,
       })),
     },
+    chapters: Object.values(state.chapters)
+      .sort((a, b) => a.toSeq - b.toSeq)
+      .slice(-8)
+      .map((ch) => ({
+        id: ch.id,
+        title: ch.title,
+        fromSeq: ch.fromSeq,
+        toSeq: ch.toSeq,
+        summary: ch.summary,
+      })),
+    factionClocks: Object.values(state.factions)
+      .filter((c) => includeGmSecrets || c.visibility !== 'gm_only')
+      .map((c) => ({
+        id: c.id,
+        factionName: c.factionName,
+        title: c.title,
+        filledSegments: c.filledSegments,
+        totalSegments: c.totalSegments,
+        visibility: c.visibility,
+      })),
     pendingPlayerActions: pendingPlayerActions.filter((a) => !a.acknowledged),
     pendingRollRequests,
     recentMessages,

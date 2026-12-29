@@ -2,6 +2,7 @@ import { z } from 'zod';
 import {
   ActiveConditionSchema,
   ActorSchema,
+  ChapterSummarySchema,
   CombatantSchema,
   ContainerSchema,
   CurrencyPurseSchema,
@@ -216,6 +217,16 @@ export const CommandPayloadSchemas = {
     summary: z.string().min(1),
     details: z.record(z.unknown()).default({}),
     visibility: VisibilityScopeSchema.default('party'),
+  }),
+  'chapter.compact': z.object({
+    chapter: ChapterSummarySchema,
+  }),
+  'party.rest': z.object({
+    hours: z.number().int().min(1).max(72).default(8),
+    restoreSpells: z.boolean().default(true),
+    restoreResources: z.boolean().default(true),
+    actorIds: z.array(EntityIdSchema).optional(),
+    note: z.string().default(''),
   }),
 } as const;
 
@@ -1154,6 +1165,65 @@ export function applyCommandToState(params: {
         entityId: rollData.actorId ?? undefined,
         summary: rollData.summary,
         severity: 'info',
+      };
+      break;
+    }
+
+    case 'chapter.compact': {
+      const { chapter } = CommandPayloadSchemas['chapter.compact'].parse(command.payload);
+      nextState.chapters[chapter.id] = chapter;
+      visibility = chapter.visibility;
+      uiAttention = {
+        domains: ['chronicle'],
+        entityId: chapter.id,
+        summary: `Chapter "${chapter.title}" archived (events #${chapter.fromSeq}–#${chapter.toSeq}).`,
+        severity: 'highlight',
+      };
+      break;
+    }
+
+    case 'party.rest': {
+      const { hours, restoreSpells, restoreResources, actorIds, note } = CommandPayloadSchemas[
+        'party.rest'
+      ].parse(command.payload);
+      const targetSet = actorIds && actorIds.length > 0 ? new Set(actorIds) : null;
+      const healMultiplier = hours >= 24 ? 2 : 1;
+      const restedNames: string[] = [];
+
+      for (const actor of Object.values(nextState.actors)) {
+        const isEligibleParty =
+          actor.kind === 'pc' || actor.kind === 'companion' || actor.kind === 'minion';
+        if (targetSet ? !targetSet.has(actor.id) : !isEligibleParty) continue;
+
+        const naturalHeal = Math.max(1, actor.level) * healMultiplier;
+        actor.hpCurrent = Math.min(actor.hpMax, actor.hpCurrent + naturalHeal);
+
+        if (restoreResources) {
+          for (const res of actor.trackedResources) {
+            if (res.resetOn === 'daily' || res.resetOn === 'encounter') {
+              res.current = res.max;
+            }
+          }
+        }
+
+        if (restoreSpells && hours >= 8) {
+          for (const sp of actor.spellsPrepared) {
+            if (!sp.unlimited && sp.castsLeft < 1) {
+              sp.castsLeft = 1;
+            }
+          }
+        }
+
+        // Clear short-duration round-based conditions during rest
+        actor.conditions = actor.conditions.filter((c) => c.remainingRounds === null);
+        restedNames.push(actor.name);
+      }
+
+      visibility = 'party';
+      uiAttention = {
+        domains: ['character', 'chronicle'],
+        summary: `Party rested ${hours}h (${restedNames.join(', ') || 'party'}): HP, daily resources & prepared spells recovered.${note ? ` ${note}` : ''}`,
+        severity: 'highlight',
       };
       break;
     }

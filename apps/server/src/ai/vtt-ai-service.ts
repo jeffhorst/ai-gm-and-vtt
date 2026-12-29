@@ -14,13 +14,14 @@ import type { CampaignState, DomainEvent, PendingRollRequest, ViewerContext } fr
 import { monsterBlueprintToActor } from '@aigm/rules-pf1e';
 import type { Pf1eCompendiumService } from '../compendium/pf1e-compendium-service.js';
 import type { CommandEngine } from '../engine/command-engine.js';
+import type { CampaignMemoryService, MemoryEntityType } from '../memory/campaign-memory-service.js';
 
 export type SignalListener = (campaignId: string, signal: EphemeralVttSignal) => void;
 
 /**
  * Authoritative server-side AI GM service bridging `CommandEngine`, `Pf1eCompendiumService`,
- * the live Player Turn Inbox, ephemeral WebSocket signals (`camera_focus`, `square_ping`,
- * `tts_speak`, `roll_request`, `aoe_preview`), Confirm-Mechanics approvals, and GM Tool Traces.
+ * `CampaignMemoryService`, the live Player Turn Inbox, ephemeral WebSocket signals,
+ * Confirm-Mechanics approvals, and GM Tool Traces.
  */
 export class VttAiService implements AiGmBackendPort {
   readonly executor: AiGmToolExecutor;
@@ -38,6 +39,7 @@ export class VttAiService implements AiGmBackendPort {
     private readonly engine: CommandEngine,
     private readonly compendium: Pf1eCompendiumService,
     private readonly gmUserId: string,
+    private readonly memory?: CampaignMemoryService,
   ) {
     this.executor = new AiGmToolExecutor(this);
     this.orchestrator = new AiGmOrchestrator(this, this.executor);
@@ -45,6 +47,38 @@ export class VttAiService implements AiGmBackendPort {
     // Automatically capture player table actions into the Player Turn Inbox
     this.unsubscribeEngine = this.engine.subscribe((campaignId, event) => {
       this.captureDomainEventToInbox(campaignId, event);
+    });
+  }
+
+  searchCampaignMemory(
+    campaignId: string,
+    params: { query: string; entityType?: string; includeGmSecrets?: boolean; limit?: number },
+  ) {
+    if (!this.memory) return [];
+    const viewer: ViewerContext =
+      params.includeGmSecrets === false
+        ? { userId: this.gmUserId, role: 'player', actorIds: [] }
+        : { userId: this.gmUserId, role: 'gm', actorIds: [] };
+    return this.memory.searchMemory({
+      campaignId,
+      query: params.query,
+      viewer,
+      entityType: params.entityType as MemoryEntityType | undefined,
+      limit: params.limit,
+    });
+  }
+
+  compactChapter(
+    campaignId: string,
+    params: { title?: string; fromSeq?: number; toSeq?: number; customSummary?: string },
+  ) {
+    if (!this.memory) {
+      throw new Error('CampaignMemoryService is not initialized.');
+    }
+    return this.memory.compactChapter({
+      campaignId,
+      gmUserId: this.gmUserId,
+      ...params,
     });
   }
 

@@ -303,6 +303,16 @@ CREATE TABLE IF NOT EXISTS compendium_parsed_cache (
 
 CREATE INDEX IF NOT EXISTS idx_domain_events_campaign_seq ON domain_events(campaign_id, seq);
 CREATE INDEX IF NOT EXISTS idx_audit_log_campaign ON audit_log(campaign_id, id);
+
+CREATE VIRTUAL TABLE IF NOT EXISTS campaign_memory_fts USING fts5(
+  campaign_id UNINDEXED,
+  entity_type UNINDEXED,
+  entity_id UNINDEXED,
+  visibility UNINDEXED,
+  title,
+  body,
+  updated_at UNINDEXED
+);
 `;
 
 export function openCampaignDb(dbPath: string): CampaignDbHandle {
@@ -333,7 +343,7 @@ export function openCampaignDb(dbPath: string): CampaignDbHandle {
   sqlite
     .prepare(
       `INSERT INTO _schema_meta (key, value, updated_at)
-       VALUES ('schema_version', '0.3.0-phase2', ?)
+       VALUES ('schema_version', '0.4.0-phase5', ?)
        ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
     )
     .run(now);

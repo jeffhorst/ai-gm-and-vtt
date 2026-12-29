@@ -20,6 +20,7 @@ import { AiGmPanel } from './components/AiGmPanel.js';
 import { AtlasHexView } from './components/AtlasHexView.js';
 import { CharacterSheetPanel } from './components/CharacterSheetPanel.js';
 import { ChatVoicePanel } from './components/ChatVoicePanel.js';
+import { ChroniclePanel } from './components/ChroniclePanel.js';
 import { CombatTrackerPanel } from './components/CombatTrackerPanel.js';
 import { CompendiumPanel } from './components/CompendiumPanel.js';
 import { MapUploadModal, PhysicalRollModal, PorImportModal } from './components/ImportModals.js';
@@ -30,7 +31,7 @@ import { type HealthResponse, vttApi } from './lib/api.js';
 import { DEFAULT_VOICE_SETTINGS, type VoiceSettings, VoiceTtsController } from './lib/voice.js';
 import { BattlemapCanvas, type VttToolMode } from './vtt/BattlemapCanvas.js';
 
-type LeftTab = 'character' | 'party_gear' | 'quests' | 'npcs' | 'compendium';
+type LeftTab = 'character' | 'party_gear' | 'quests' | 'npcs' | 'chronicle' | 'compendium';
 type RightTab = 'chat' | 'combat' | 'ai';
 type CenterView = 'map' | 'atlas';
 
@@ -903,13 +904,14 @@ export function App() {
       <div className="flex min-h-0 flex-1 overflow-hidden">
         {/* LEFT DOCKED PANEL */}
         <aside className="flex w-80 shrink-0 flex-col border-r border-slate-800 bg-slate-900/75 xl:w-96">
-          <nav className="grid grid-cols-5 border-b border-slate-800 bg-slate-950/70 text-[11px]">
+          <nav className="grid grid-cols-6 border-b border-slate-800 bg-slate-950/70 text-[10px]">
             {(
               [
                 ['character', 'Sheet', unreadCounts.character],
                 ['party_gear', 'Gear', unreadCounts.party_gear],
                 ['quests', 'Quests', unreadCounts.quests],
                 ['npcs', 'NPCs', unreadCounts.npcs],
+                ['chronicle', 'Lore', unreadCounts.chronicle],
                 ['compendium', 'Rules', 0],
               ] as const
             ).map(([id, label, count]) => (
@@ -920,7 +922,7 @@ export function App() {
                   setLeftTab(id);
                   if (id !== 'compendium') clearDomainUnread(id);
                 }}
-                className={`flex items-center justify-center border-b-2 px-1 py-2 font-medium transition ${
+                className={`flex items-center justify-center border-b-2 px-0.5 py-2 font-medium transition ${
                   leftTab === id
                     ? 'border-amber-400 bg-slate-900 text-amber-200'
                     : 'border-transparent text-slate-400 hover:text-slate-200'
@@ -1105,6 +1107,39 @@ export function App() {
                   setFocusTarget({ x: tok.x, y: tok.y, seq: Date.now() });
                 }}
                 onAcknowledge={acknowledgeEntity}
+              />
+            )}
+
+            {leftTab === 'chronicle' && campaignId && state && (
+              <ChroniclePanel
+                campaignId={campaignId}
+                chapters={Object.values(state.chapters)}
+                factions={Object.values(state.factions)}
+                journals={Object.values(state.journals)}
+                perspective={perspective}
+                perspectiveActorId={primaryPcActor?.id ?? null}
+                onCompactChapter={async (title) => {
+                  try {
+                    await vttApi.compactChapter(campaignId, { title });
+                    await refreshState(campaignId);
+                  } catch (err) {
+                    setErrorBanner(
+                      err instanceof Error ? err.message : 'Chapter compaction failed',
+                    );
+                  }
+                }}
+                onAdvanceClock={(clockId, delta) =>
+                  void dispatchCmd('faction.advance_clock', { clockId, delta }, 'clock')
+                }
+                onRestParty={async (hours) => {
+                  try {
+                    const res = await vttApi.restParty(campaignId, { hours });
+                    handleDomainEvent(res.event);
+                    await refreshState(campaignId);
+                  } catch (err) {
+                    setErrorBanner(err instanceof Error ? err.message : 'Party rest failed');
+                  }
+                }}
               />
             )}
 
@@ -1297,6 +1332,23 @@ export function App() {
                     'atlas-survey',
                   );
                 }}
+                onTravelToHex={
+                  perspective === 'gm' && campaignId
+                    ? (hex, forage) => {
+                        void vttApi
+                          .travelToHex(campaignId, { targetHexId: hex.id, forage })
+                          .then((res) => {
+                            handleDomainEvent(res.event);
+                            return refreshState(campaignId);
+                          })
+                          .catch((err) => {
+                            setErrorBanner(
+                              err instanceof Error ? err.message : 'Overland travel failed',
+                            );
+                          });
+                      }
+                    : undefined
+                }
               />
             ) : (
               <div className="flex h-full items-center justify-center text-xs text-slate-500">

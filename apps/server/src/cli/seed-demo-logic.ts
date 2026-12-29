@@ -676,6 +676,33 @@ export function seedRoadsideAmbushDemo(params: {
     });
   }
 
+  // 10. Initial Faction Clock & Revealed Lore Handout
+  dispatch('clock-voss-patrols', 'faction.upsert_clock', {
+    clock: {
+      id: 'clock-voss-patrols',
+      campaignId,
+      factionName: 'Governor Voss Bounty Network',
+      title: 'Provincial Patrol Dragnet',
+      filledSegments: 2,
+      totalSegments: 6,
+      visibility: 'gm_only',
+    },
+  });
+
+  dispatch('journal-writ', 'journal.upsert', {
+    entry: {
+      id: 'journal-nightshade-writ',
+      campaignId,
+      title: 'Nightshade Estate Writ of Seizure',
+      kind: 'handout',
+      content:
+        'By decree of Governor Hadrian Voss, the ancestral holdings of House Nightshade stand forfeit to the province pending inquiry into the late Lord Aldous Nightshade.',
+      revealed: true,
+      visibility: 'party',
+      updatedAt: nowIso,
+    },
+  });
+
   const finalState = engine.getCampaignState(campaignId, {
     userId: ownerUserId,
     role: 'gm',

@@ -100,4 +100,13 @@ One authoritative TypeScript + Local SQLite engine serves three synchronized cli
 - **Player Turn Inbox & Ephemeral Signals (`apps/server/src/ai/vtt-ai-service.ts`)**: Player chat, voice transcripts, token moves, and digital/physical rolls enqueue into the per-campaign inbox (`get_pending_player_actions` / `wait_for_player_action`), while AI tools broadcast visibility-filtered `ws.signal` frames (`camera_focus`, `square_ping`, `tts_speak`, `roll_request`, `aoe_preview`) to update the open browser VTT live.
 - **Safety & Governance**: `narrate_public` enforces automatic `detectPrivateLeak` against all `gm_only` NPC secrets, hidden token labels, and unrevealed journals/quests; `confirm_mechanics` / `co_gm_copilot` pause mechanical/VTT mutations for human approval; every committed mutation supports 1-click Undo and logs to the GM Tool Trace Inspector.
 
+---
+
+## 8. Long-Horizon Campaign Memory & Overland Hex Play (Phase 5)
+
+- **Visibility-Scoped Episodic FTS5 Index (`campaign_memory_fts`, schema `0.4.0-phase5`)**: `CampaignMemoryService` indexes compacted chapters, journals/handouts, quests, NPCs (splitting `publicSummary` as `party` and `gmSecrets` as `gm_only`), Atlas hexes, faction clocks, and messages (including `actor:<id>` private whispers), enforcing `canViewerSee` on every recall query.
+- **Chapter Compaction (`chapter.compact`)**: Compacts `domain_events` ranges into concise `ChapterSummary` records surfaced in `buildLiveSceneSnapshot().chapters` and `ChroniclePanel`, keeping long multi-session campaigns crisp inside LLM/MCP context budgets.
+- **PF1e Overland Hex Travel & Recovery (`packages/rules-pf1e/src/overland.ts` + `party.rest`)**: Deterministic axial hex distance, PF1e terrain movement multipliers, half-speed Survival foraging & rations, weather/encounter triggers, Faction Clock ticks, and PF1e `8h`/`24h` rest recovery (`1×`/`2×` level natural HP healing, daily resource reset, prepared spell restoration).
+
+
 

@@ -23,6 +23,7 @@ import {
   provokesAooOnMove,
   resolveAttack,
   resolveGraveTouch,
+  resolveOverlandHexTravel,
   resolveSavingThrow,
   resolveSkillCheck,
   resolveSpellCast,
@@ -164,6 +165,14 @@ export interface AiGmBackendPort {
   broadcastSignal(campaignId: string, signal: EphemeralVttSignal): void;
   recordTrace(entry: ToolTraceEntry): void;
   queueApproval(approval: PendingToolApproval): void;
+  searchCampaignMemory?(
+    campaignId: string,
+    params: { query: string; entityType?: string; includeGmSecrets?: boolean; limit?: number },
+  ): readonly unknown[];
+  compactChapter?(
+    campaignId: string,
+    params: { title?: string; fromSeq?: number; toSeq?: number; customSummary?: string },
+  ): { chapter: unknown; eventsCompacted: number; indexedRows: number };
 }
 
 export const AI_GM_TOOL_CATALOG: readonly AiGmToolDescriptor[] = [
@@ -906,6 +915,115 @@ export const AI_GM_TOOL_CATALOG: readonly AiGmToolDescriptor[] = [
         content: { type: 'string' },
       },
       required: ['title', 'content'],
+    },
+  },
+  // === PHASE 5: LONG-HORIZON MEMORY & OVERLAND HEX PLAY ===
+  {
+    name: 'search_campaign_memory',
+    category: 'read',
+    description:
+      'Search episodic campaign memory (chapters, quests, NPCs, journals, Atlas hexes, faction clocks, chat history) via visibility-scoped SQLite FTS5.',
+    mutatesState: false,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        query: {
+          type: 'string',
+          description: 'Keywords to recall (e.g. "Voss", "Oakhaven", "bounty writ").',
+        },
+        entityType: {
+          type: 'string',
+          enum: [
+            'chapter',
+            'journal',
+            'quest',
+            'npc',
+            'npc_secret',
+            'atlas_hex',
+            'faction_clock',
+            'message',
+          ],
+        },
+        includeGmSecrets: {
+          type: 'boolean',
+          description: 'Default true for GM; false for player-safe recall.',
+        },
+        limit: { type: 'number' },
+      },
+      required: ['query'],
+    },
+  },
+  {
+    name: 'compact_chapter',
+    category: 'narrative',
+    description:
+      'Compact a range of domain events into a durable ChapterSummary and re-index campaign FTS5 memory to keep long campaigns crisp.',
+    mutatesState: true,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        title: { type: 'string' },
+        fromSeq: { type: 'number' },
+        toSeq: { type: 'number' },
+        customSummary: { type: 'string' },
+      },
+    },
+  },
+  {
+    name: 'travel_to_hex',
+    category: 'vtt',
+    description:
+      'Resolve PF1e overland hex travel (speed, terrain multiplier, Survival foraging, weather, encounter check), move the party on the Overland Hex Atlas, and optionally tick a Faction Clock.',
+    mutatesState: true,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        targetHexId: { type: 'string' },
+        hexMiles: { type: 'number' },
+        partySpeedFt: { type: 'number' },
+        forage: { type: 'boolean' },
+        leadActorId: { type: 'string' },
+        markSurveyed: { type: 'boolean' },
+        advanceClockId: { type: 'string' },
+      },
+      required: ['targetHexId'],
+    },
+  },
+  {
+    name: 'rest_party',
+    category: 'mechanics',
+    description:
+      'Execute PF1e 8h or 24h party rest recovery (natural HP healing, daily tracked resources, prepared spell slots, clearing short-term conditions).',
+    mutatesState: true,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        hours: {
+          type: 'number',
+          description: '8 for overnight rest, 24 for full bed rest (default 8).',
+        },
+        restoreSpells: { type: 'boolean' },
+        restoreResources: { type: 'boolean' },
+        note: { type: 'string' },
+      },
+    },
+  },
+  {
+    name: 'advance_faction_clock',
+    category: 'narrative',
+    description: 'Create or advance a Faction Clock (e.g., Governor Voss Patrol Dragnet).',
+    mutatesState: true,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        clockId: { type: 'string' },
+        delta: { type: 'number', description: 'Segments to add/subtract (default 1).' },
+        factionName: { type: 'string', description: 'Required only when creating a new clock.' },
+        title: { type: 'string', description: 'Required only when creating a new clock.' },
+        totalSegments: { type: 'number' },
+        visibility: { type: 'string', enum: ['gm_only', 'party'] },
+      },
+      required: ['clockId'],
     },
   },
 ];
@@ -2608,6 +2726,203 @@ export class AiGmToolExecutor {
           mutatesState: true,
           summary: `Recorded private GM note "${title}".`,
           data: { id },
+        };
+      }
+
+      case 'search_campaign_memory': {
+        const query = String(args.query ?? '').trim();
+        if (!query) {
+          return {
+            ok: false,
+            toolName: descriptor.name,
+            mutatesState: false,
+            summary: 'Query is required for search_campaign_memory.',
+          };
+        }
+        const hits = this.port.searchCampaignMemory
+          ? this.port.searchCampaignMemory(campaignId, {
+              query,
+              entityType: typeof args.entityType === 'string' ? args.entityType : undefined,
+              includeGmSecrets: args.includeGmSecrets !== false,
+              limit: typeof args.limit === 'number' ? args.limit : 12,
+            })
+          : [];
+        return {
+          ok: true,
+          toolName: descriptor.name,
+          mutatesState: false,
+          summary: `Recalled ${hits.length} episodic memory match(es) for "${query}".`,
+          data: hits,
+        };
+      }
+
+      case 'compact_chapter': {
+        if (!this.port.compactChapter) {
+          return {
+            ok: false,
+            toolName: descriptor.name,
+            mutatesState: true,
+            summary: 'Chapter compaction service is unavailable.',
+          };
+        }
+        const outcome = this.port.compactChapter(campaignId, {
+          title: typeof args.title === 'string' ? args.title : undefined,
+          fromSeq: typeof args.fromSeq === 'number' ? args.fromSeq : undefined,
+          toSeq: typeof args.toSeq === 'number' ? args.toSeq : undefined,
+          customSummary: typeof args.customSummary === 'string' ? args.customSummary : undefined,
+        });
+        return {
+          ok: true,
+          toolName: descriptor.name,
+          mutatesState: true,
+          summary: `Compacted ${outcome.eventsCompacted} event(s) into chapter archive (${outcome.indexedRows} memory entries indexed).`,
+          data: outcome,
+        };
+      }
+
+      case 'travel_to_hex': {
+        const targetHexId = String(args.targetHexId ?? '');
+        const toHex = state.atlasHexes[targetHexId];
+        if (!toHex) {
+          return {
+            ok: false,
+            toolName: descriptor.name,
+            mutatesState: true,
+            summary: `Atlas hex not found: ${targetHexId}`,
+          };
+        }
+        const lastStop =
+          state.atlasRoutes.length > 0
+            ? state.atlasRoutes[state.atlasRoutes.length - 1]
+            : undefined;
+        const fromHex = lastStop ? (state.atlasHexes[lastStop.siteId] ?? null) : null;
+        const partyActors = Object.values(state.actors).filter((a) =>
+          ['pc', 'companion', 'minion'].includes(a.kind),
+        );
+        const leadActor =
+          (typeof args.leadActorId === 'string' ? state.actors[args.leadActorId] : null) ??
+          partyActors.find((a) => a.kind === 'pc') ??
+          null;
+        const partySpeedFt =
+          typeof args.partySpeedFt === 'number'
+            ? args.partySpeedFt
+            : partyActors.length > 0
+              ? Math.max(...partyActors.map((a) => a.speedFt))
+              : 30;
+
+        const travel = resolveOverlandHexTravel({
+          fromHex,
+          toHex,
+          hexMiles: typeof args.hexMiles === 'number' ? args.hexMiles : 12,
+          partySpeedFt,
+          forage: args.forage === true,
+          leadActor,
+        });
+
+        this.port.dispatchCommand(
+          campaignId,
+          'atlas.upsert_hex',
+          {
+            movePartyHere: true,
+            position: `${toHex.q},${toHex.r}`,
+            hex: {
+              ...toHex,
+              surveyed: args.markSurveyed !== false ? true : toHex.surveyed,
+              history: [...toHex.history, travel.summary],
+            },
+          },
+          'ai-travel',
+        );
+
+        if (typeof args.advanceClockId === 'string' && state.factions[args.advanceClockId]) {
+          this.port.dispatchCommand(
+            campaignId,
+            'faction.advance_clock',
+            { clockId: args.advanceClockId, delta: 1 },
+            'ai-travel-clk',
+          );
+        }
+
+        return {
+          ok: true,
+          toolName: descriptor.name,
+          mutatesState: true,
+          summary: travel.summary,
+          ruleCitations: ['PF1e Core Rulebook — Overland Movement & Survival Foraging'],
+          data: travel,
+        };
+      }
+
+      case 'rest_party': {
+        const hours = typeof args.hours === 'number' ? Math.max(1, Math.round(args.hours)) : 8;
+        const restoreSpells = args.restoreSpells !== false;
+        const restoreResources = args.restoreResources !== false;
+        const note = typeof args.note === 'string' ? args.note : '';
+        const res = this.port.dispatchCommand(
+          campaignId,
+          'party.rest',
+          { hours, restoreSpells, restoreResources, note },
+          'ai-rest',
+        );
+        return {
+          ok: true,
+          toolName: descriptor.name,
+          mutatesState: true,
+          summary: res.event.uiAttention?.summary ?? `Party rested for ${hours} hours.`,
+          ruleCitations: ['PF1e Core Rulebook — Natural Healing & Rest'],
+          data: { hours, restoreSpells, restoreResources },
+        };
+      }
+
+      case 'advance_faction_clock': {
+        const clockId = String(args.clockId ?? '');
+        const existing = state.factions[clockId];
+        const delta = typeof args.delta === 'number' ? Math.round(args.delta) : 1;
+        if (!existing) {
+          const factionName = String(args.factionName ?? 'Unknown Faction');
+          const title = String(args.title ?? 'Faction Clock');
+          const totalSegments =
+            typeof args.totalSegments === 'number'
+              ? Math.max(2, Math.round(args.totalSegments))
+              : 6;
+          const visibility = args.visibility === 'party' ? 'party' : 'gm_only';
+          this.port.dispatchCommand(
+            campaignId,
+            'faction.upsert_clock',
+            {
+              clock: {
+                id: clockId,
+                campaignId,
+                factionName,
+                title,
+                filledSegments: Math.max(0, Math.min(totalSegments, delta)),
+                totalSegments,
+                visibility,
+              },
+            },
+            'ai-clock-new',
+          );
+          return {
+            ok: true,
+            toolName: descriptor.name,
+            mutatesState: true,
+            summary: `Created faction clock "${factionName}: ${title}" (${Math.max(0, delta)}/${totalSegments}).`,
+          };
+        }
+
+        const res = this.port.dispatchCommand(
+          campaignId,
+          'faction.advance_clock',
+          { clockId, delta },
+          'ai-clock',
+        );
+        const updated = res.state.factions[clockId];
+        return {
+          ok: true,
+          toolName: descriptor.name,
+          mutatesState: true,
+          summary: `Faction clock "${updated?.title ?? clockId}" is now ${updated?.filledSegments ?? 0}/${updated?.totalSegments ?? existing.totalSegments}.`,
+          data: updated,
         };
       }
 

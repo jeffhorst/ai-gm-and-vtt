@@ -11,6 +11,7 @@ interface AtlasHexViewProps {
   readonly onOpenScene: (sceneId: string) => void;
   readonly onJumpToQuest: (questId: string) => void;
   readonly onToggleSurvey: (hex: AtlasHexSite) => void;
+  readonly onTravelToHex?: (hex: AtlasHexSite, forage: boolean) => void;
 }
 
 const HEX_RADIUS = 72;
@@ -50,8 +51,10 @@ export function AtlasHexView(props: AtlasHexViewProps) {
     onOpenScene,
     onJumpToQuest,
     onToggleSurvey,
+    onTravelToHex,
   } = props;
 
+  const [forageOnTravel, setForageOnTravel] = useState(false);
   const [layers, setLayers] = useState({
     Grid: true,
     Names: true,
@@ -233,7 +236,26 @@ export function AtlasHexView(props: AtlasHexViewProps) {
             </div>
             {selectedHex.notes && <p className="mt-2 text-slate-300">{selectedHex.notes}</p>}
 
-            <div className="mt-2.5 flex flex-wrap gap-1.5">
+            <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+              {onTravelToHex && selectedHex.id !== currentHexId && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => onTravelToHex(selectedHex, forageOnTravel)}
+                    className="rounded bg-emerald-600/80 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-emerald-500"
+                  >
+                    Travel Here (PF1e)
+                  </button>
+                  <label className="flex items-center gap-1 text-[10px] text-slate-300">
+                    <input
+                      type="checkbox"
+                      checked={forageOnTravel}
+                      onChange={(e) => setForageOnTravel(e.target.checked)}
+                    />
+                    Forage
+                  </label>
+                </>
+              )}
               {selectedHex.linkedSceneId && (
                 <button
                   type="button"

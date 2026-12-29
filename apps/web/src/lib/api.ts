@@ -356,4 +356,68 @@ export const vttApi = {
       body: JSON.stringify(body),
     });
   },
+
+  searchCampaignMemory(
+    campaignId: string,
+    q: string,
+    perspective: PerspectiveOptions = { viewAs: 'gm' },
+  ): Promise<{
+    count: number;
+    hits: Array<{
+      entityType: string;
+      entityId: string;
+      title: string;
+      snippet: string;
+      visibility: string;
+      updatedAt: string;
+    }>;
+  }> {
+    const params = new URLSearchParams({ q, viewAs: perspective.viewAs });
+    if (perspective.actorId) params.set('actorId', perspective.actorId);
+    return apiJson(
+      `/api/campaigns/${encodeURIComponent(campaignId)}/memory/search?${params.toString()}`,
+    );
+  },
+
+  compactChapter(
+    campaignId: string,
+    body: { title?: string; customSummary?: string } = {},
+  ): Promise<{
+    chapter: { id: string; title: string; fromSeq: number; toSeq: number; summary: string };
+    eventsCompacted: number;
+  }> {
+    return apiJson(`/api/campaigns/${encodeURIComponent(campaignId)}/memory/compact`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+  },
+
+  travelToHex(
+    campaignId: string,
+    body: { targetHexId: string; forage?: boolean; markSurveyed?: boolean },
+  ): Promise<{
+    travel: { summary: string; travelHours: number; weather: string; encounterTriggered: boolean };
+    event: DomainEvent;
+    state: CampaignState;
+  }> {
+    return apiJson(`/api/campaigns/${encodeURIComponent(campaignId)}/overland/travel`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+  },
+
+  restParty(
+    campaignId: string,
+    body: {
+      hours?: number;
+      restoreSpells?: boolean;
+      restoreResources?: boolean;
+      note?: string;
+    } = {},
+  ): Promise<{ event: DomainEvent; state: CampaignState }> {
+    return apiJson(`/api/campaigns/${encodeURIComponent(campaignId)}/overland/rest`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+  },
 };
