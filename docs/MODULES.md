@@ -14,7 +14,7 @@ Each import supports up to 3,000 entries and 24 MiB of serialized content in the
 
 ## Runtime contract
 
-The schema in `packages/domain/src/module.ts` accepts version 1 PF1e packages with a title, kind and ordered assets. Phase 7 can use kind `generated`. Each asset has a type (`kind`), source, one-based page, title and text. Chapter and room context, bestiary slug and map data are optional. Stat values are derived from the reviewed text. Map assets require JPEG data, dimensions, grid and explicit label review.
+The schema in `packages/domain/src/module.ts` accepts version 1 PF1e packages with a title, kind and ordered assets. The [Forge](FORGE.md) uses kind `generated`. Each asset has a type (`kind`), source, one-based page, title and text. Chapter and room context, bestiary slug and map data are optional. Stat values are derived from the reviewed text. PDF map assets require JPEG data, dimensions, grid and explicit label review. Generated battlemaps use native floor rectangles, wall segments, doors, lights and grid settings.
 
 A GM submits `module.import` with `{approved: true, package}` through the existing campaign command endpoint. Reuse the same operation ID for retries. The engine stores the package once in `module_packages` within the command transaction. Snapshots carry a manifest and runtime entries. The GM-only event identifies the package without streaming image data. Undo removes access and redo restores it. Campaign exports include active packages.
 

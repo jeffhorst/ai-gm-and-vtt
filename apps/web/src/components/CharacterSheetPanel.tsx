@@ -72,6 +72,7 @@ interface CharacterSheetPanelProps {
   readonly campaignId: string;
   readonly actors: readonly Actor[];
   readonly selectedActorId: string | null;
+  readonly sceneActorIds: readonly string[];
   readonly targetActorId: string | null;
   readonly containers: readonly Container[];
   readonly items: readonly InventoryItem[];
@@ -108,6 +109,7 @@ export function CharacterSheetPanel(props: CharacterSheetPanelProps) {
     actors,
     selectedActorId,
     targetActorId,
+    sceneActorIds,
     containers,
     items,
     diceMode,
@@ -139,8 +141,14 @@ export function CharacterSheetPanel(props: CharacterSheetPanelProps) {
     actors.find((a) => a.id === selectedActorId) ?? controllableActors[0] ?? actors[0] ?? null;
 
   const hostileTargets = useMemo(
-    () => actors.filter((a) => a.id !== actor?.id && (a.kind === 'monster' || a.kind === 'npc')),
-    [actors, actor?.id],
+    () =>
+      actors.filter(
+        (a) =>
+          sceneActorIds.includes(a.id) &&
+          a.id !== actor?.id &&
+          (a.kind === 'monster' || a.kind === 'npc'),
+      ),
+    [actors, actor?.id, sceneActorIds],
   );
   const defaultTarget =
     hostileTargets.find((t) => t.id === targetActorId) ?? hostileTargets[0] ?? null;

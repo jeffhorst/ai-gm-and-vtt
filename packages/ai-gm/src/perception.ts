@@ -1,3 +1,4 @@
+import { projectCampaignForViewer } from '@aigm/domain';
 import type {
   AmbientLightLevel,
   CampaignState,
@@ -200,13 +201,11 @@ export function buildLiveSceneSnapshot(params: {
   pendingPlayerActions?: readonly PlayerActionItem[];
   pendingRollRequests?: readonly PendingRollRequest[];
 }): LiveSceneSnapshot {
-  const {
-    state,
-    includeGmSecrets = true,
-    pendingPlayerActions = [],
-    pendingRollRequests = [],
-  } = params;
+  const { includeGmSecrets = true, pendingPlayerActions = [], pendingRollRequests = [] } = params;
 
+  const state = includeGmSecrets
+    ? params.state
+    : projectCampaignForViewer(params.state, { role: 'player', userId: 'public', actorIds: [] });
   const activeScene =
     (state.campaign.activeSceneId ? state.scenes[state.campaign.activeSceneId] : null) ??
     Object.values(state.scenes)[0] ??

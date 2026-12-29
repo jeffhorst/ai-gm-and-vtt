@@ -133,21 +133,6 @@ export function BattlemapCanvas(props: BattlemapCanvasProps) {
         host.innerHTML = '';
         host.appendChild(app.canvas);
         const world = new Container();
-        const initialScene = propsRef.current.scene;
-        const fitZoom = Math.max(
-          0.35,
-          Math.min(
-            0.9,
-            (host.clientWidth - 24) / Math.max(1, initialScene.widthPx),
-            (host.clientHeight - 24) / Math.max(1, initialScene.heightPx),
-          ),
-        );
-        const fitX = Math.round((host.clientWidth - initialScene.widthPx * fitZoom) / 2);
-        const fitY = Math.round((host.clientHeight - initialScene.heightPx * fitZoom) / 2);
-        cameraRef.current = { x: fitX, y: fitY, zoom: fitZoom };
-        world.x = fitX;
-        world.y = fitY;
-        world.scale.set(fitZoom);
         app.stage.addChild(world);
         appRef.current = app;
         worldRef.current = world;
@@ -164,6 +149,24 @@ export function BattlemapCanvas(props: BattlemapCanvasProps) {
       }
     };
   }, []);
+
+  // Refit on scene changes without resetting the camera on token moves.
+  useEffect(() => {
+    const host = hostRef.current;
+    const world = worldRef.current;
+    if (!rendererReady || !host || !world || !props.scene.id) return;
+    const widthPx = props.scene.widthPx;
+    const heightPx = props.scene.heightPx;
+    const zoom = Math.max(
+      0.05,
+      Math.min(0.9, (host.clientWidth - 24) / widthPx, (host.clientHeight - 24) / heightPx),
+    );
+    const x = (host.clientWidth - widthPx * zoom) / 2;
+    const y = (host.clientHeight - heightPx * zoom) / 2;
+    cameraRef.current = { x, y, zoom };
+    world.position.set(x, y);
+    world.scale.set(zoom);
+  }, [rendererReady, props.scene.id, props.scene.widthPx, props.scene.heightPx]);
 
   // Camera focus animation when clicking a toast, quest pin, or NPC locate button
   useEffect(() => {
@@ -216,9 +219,18 @@ export function BattlemapCanvas(props: BattlemapCanvasProps) {
     const bgLayer = new Container();
     const boardBg = new Graphics();
     boardBg.rect(0, 0, scene.widthPx, scene.heightPx).fill({ color: 0x131a26 });
-    // Subtle terrain variation bands for un-imaged tactical scenes
-    boardBg.rect(0, 440, scene.widthPx, 170).fill({ color: 0x1c212c, alpha: 0.9 }); // River road strip
-    boardBg.rect(420, 140, 420, 280).fill({ color: 0x1f2533, alpha: 0.95 }); // Ruined tollhouse floor
+    if (scene.floors?.length) {
+      for (const f of scene.floors) {
+        boardBg.rect(f.x, f.y, f.w, f.h).fill({ color: hexColorToInt(f.color, 0x375957) });
+        boardBg
+          .rect(f.x + 4, f.y + 4, f.w - 8, f.h - 8)
+          .stroke({ width: 2, color: 0xe2e8f0, alpha: 0.13 });
+      }
+    } else {
+      // Subtle terrain variation bands for un-imaged tactical scenes
+      boardBg.rect(0, 440, scene.widthPx, 170).fill({ color: 0x1c212c, alpha: 0.9 }); // River road strip
+      boardBg.rect(420, 140, 420, 280).fill({ color: 0x1f2533, alpha: 0.95 }); // Ruined tollhouse floor
+    }
     bgLayer.addChild(boardBg);
 
     if (scene.mapAssetId) {
@@ -807,7 +819,7 @@ export function BattlemapCanvas(props: BattlemapCanvasProps) {
     const sy = e.clientY - rect.top;
     const oldZoom = cameraRef.current.zoom;
     const factor = e.deltaY < 0 ? 1.12 : 0.89;
-    const newZoom = Math.max(0.35, Math.min(2.4, oldZoom * factor));
+    const newZoom = Math.max(0.05, Math.min(2.4, oldZoom * factor));
     cameraRef.current.x = sx - ((sx - cameraRef.current.x) / oldZoom) * newZoom;
     cameraRef.current.y = sy - ((sy - cameraRef.current.y) / oldZoom) * newZoom;
     cameraRef.current.zoom = newZoom;

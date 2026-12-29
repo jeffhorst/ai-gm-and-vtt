@@ -65,6 +65,11 @@ export function AtlasHexView(props: AtlasHexViewProps) {
   const currentHexId = routes.length > 0 ? (routes[routes.length - 1]?.siteId ?? null) : null;
   const selectedHex = hexes.find((h) => h.id === selectedHexId) ?? hexes[0] ?? null;
 
+  const points = hexes.map((h) => axialToPixel(h.q, h.r));
+  const left = Math.min(-260, ...points.map(([x]) => x - 100));
+  const top = Math.min(-220, ...points.map(([, y]) => y - 85));
+  const width = Math.max(420, ...points.map(([x]) => x + 100)) - left;
+  const height = Math.max(240, ...points.map(([, y]) => y + 85)) - top;
   const routePoints = routes
     .map((stop) => {
       const site = hexes.find((h) => h.id === stop.siteId);
@@ -100,7 +105,7 @@ export function AtlasHexView(props: AtlasHexViewProps) {
       {/* Cartographic SVG Viewport */}
       <div className="relative flex-1 overflow-hidden">
         <svg
-          viewBox="-260 -220 680 460"
+          viewBox={`${left} ${top} ${width} ${height}`}
           className="h-full w-full"
           role="img"
           aria-label="Overland Hex Atlas"
@@ -112,7 +117,7 @@ export function AtlasHexView(props: AtlasHexViewProps) {
               <stop offset="100%" stopColor="#090d16" />
             </radialGradient>
           </defs>
-          <rect x="-400" y="-400" width="1200" height="1000" fill="url(#atlasBg)" />
+          <rect x={left} y={top} width={width} height={height} fill="url(#atlasBg)" />
 
           {hexes.map((hex) => {
             const [cx, cy] = axialToPixel(hex.q, hex.r);

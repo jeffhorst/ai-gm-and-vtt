@@ -8,3 +8,4 @@ export * from './spatial.js';
 export * from './lighting.js';
 export * from './html-enricher.js';
 export * from './overland.js';
+export * from './forge.js';

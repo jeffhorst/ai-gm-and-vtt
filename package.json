@@ -16,6 +16,7 @@
     "lint:fix": "biome check --write .",
     "start": "node scripts/start.mjs",
     "stop": "node scripts/stop.mjs",
+    "eval:gm": "pnpm --filter @aigm/server exec tsx src/cli/evaluate-gm.ts",
     "seed:demo": "pnpm --filter @aigm/server run seed:demo"
   },
   "devDependencies": {

@@ -12,10 +12,12 @@ import type {
 import {
   type AoeShape,
   CORE_PF1E_CONDITIONS,
+  ForgeOptionsSchema,
   type Pf1eCompendiumRuleRow,
   computeAoeCells,
   computeEffectiveActorStats,
   computeEncumbrance,
+  forgeModule,
   gridCellToCenterPixel,
   hasLineOfSight,
   measureGridDistanceFt,
@@ -918,6 +920,26 @@ export const AI_GM_TOOL_CATALOG: readonly AiGmToolDescriptor[] = [
     },
   },
   // === PHASE 5: LONG-HORIZON MEMORY & OVERLAND HEX PLAY ===
+  {
+    name: 'forge_module',
+    category: 'read',
+    mutatesState: false,
+    description:
+      'Draft a seeded PF1e campaign or battlemap. Preview only. Reproduce with the same settings in Modules for GM review.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        seed: { type: 'string' },
+        theme: { type: 'string', enum: ['marsh', 'forest', 'mountain'] },
+        premise: { type: 'string', enum: ['dispute', 'rescue', 'mystery'] },
+        mode: { type: 'string', enum: ['campaign', 'battlemap'] },
+        rooms: { type: 'integer', minimum: 3, maximum: 6 },
+        level: { type: 'integer', minimum: 1, maximum: 20 },
+        partySize: { type: 'integer', minimum: 1, maximum: 8 },
+      },
+      required: ['seed'],
+    },
+  },
   {
     name: 'search_campaign_memory',
     category: 'read',
@@ -2729,6 +2751,16 @@ export class AiGmToolExecutor {
         };
       }
 
+      case 'forge_module': {
+        const pkg = forgeModule(ForgeOptionsSchema.parse(args));
+        return {
+          ok: true,
+          toolName: descriptor.name,
+          mutatesState: false,
+          summary: `Drafted ${pkg.title} · ${pkg.assets.length} entries for GM review.`,
+          data: pkg,
+        };
+      }
       case 'search_campaign_memory': {
         const query = String(args.query ?? '').trim();
         if (!query) {

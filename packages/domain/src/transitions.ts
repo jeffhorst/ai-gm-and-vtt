@@ -38,7 +38,9 @@ import type { CampaignState } from './state.js';
 
 export const CommandPayloadSchemas = {
   'module.import': ModuleImportSchema,
+  'scene.activate': z.object({ sceneId: EntityIdSchema }),
   'scene.upsert': z.object({
+    placeParty: z.boolean().default(false),
     scene: Scene2DSchema,
     activate: z.boolean().default(false),
   }),
@@ -343,15 +345,68 @@ export function applyCommandToState(params: {
       installModule(nextState, pkg, eventId, nowIso);
       visibility = 'gm_only';
       uiAttention = {
-        domains: ['chronicle'],
+        domains: [
+          'chronicle',
+          ...new Set(
+            pkg.assets.flatMap((a) =>
+              a.hex
+                ? ['atlas' as const]
+                : a.kind === 'npc'
+                  ? ['npcs' as const]
+                  : a.kind === 'quest'
+                    ? ['quests' as const]
+                    : [],
+            ),
+          ),
+        ],
         entityId: eventId,
         summary: `Imported ${pkg.assets.length} assets from ${pkg.title}.`,
         severity: 'highlight',
       };
       break;
     }
+    case 'scene.activate': {
+      const { sceneId } = CommandPayloadSchemas['scene.activate'].parse(command.payload);
+      const scene = nextState.scenes[sceneId];
+      if (!Object.hasOwn(nextState.scenes, sceneId) || !scene) throw new Error('Unknown scene');
+      nextState.campaign.activeSceneId = sceneId;
+      uiAttention = {
+        domains: ['map'],
+        entityId: sceneId,
+        summary: `Switched to ${scene.name}.`,
+        severity: 'info',
+      };
+      break;
+    }
     case 'scene.upsert': {
-      const { scene, activate } = CommandPayloadSchemas['scene.upsert'].parse(command.payload);
+      const { scene, activate, placeParty } = CommandPayloadSchemas['scene.upsert'].parse(
+        command.payload,
+      );
+      if (placeParty) {
+        const entry = scene.floors?.[0];
+        if (!entry || nextState.scenes[scene.id])
+          throw new Error('Party placement requires a new scene with an entrance.');
+        const step = scene.grid.cellSizePx;
+        const cols = Math.floor(entry.w / step);
+        const party = Object.values(nextState.actors).filter(
+          (a) => a.visibility === 'party' && (a.kind === 'pc' || a.kind === 'companion'),
+        );
+        if (party.length > cols * Math.floor(entry.h / step))
+          throw new Error('Party does not fit the entry chamber.');
+        party.forEach((actor, i) => {
+          const id = `${eventId}-party-${i}`;
+          nextState.tokens[id] = TokenSchema.parse({
+            id,
+            actorId: actor.id,
+            sceneId: scene.id,
+            label: actor.name,
+            x: entry.x + step * (0.5 + (i % cols)),
+            y: entry.y + step * (0.5 + Math.floor(i / cols)),
+            playerControl: actor.kind === 'pc',
+            visibility: 'party',
+          });
+        });
+      }
       nextState.scenes[scene.id] = scene;
       if (activate || !nextState.campaign.activeSceneId) {
         nextState.campaign.activeSceneId = scene.id;

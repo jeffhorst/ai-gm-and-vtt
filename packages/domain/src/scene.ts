@@ -114,10 +114,18 @@ export const MapAssetSchema = z.object({
 });
 export type MapAsset = z.infer<typeof MapAssetSchema>;
 
+export const FloorSchema = z.object({
+  x: z.number().int().nonnegative(),
+  y: z.number().int().nonnegative(),
+  w: z.number().int().positive(),
+  h: z.number().int().positive(),
+  color: z.string().regex(/^#[\da-f]{6}$/i),
+});
 export const Scene2DSchema = z.object({
   id: EntityIdSchema,
   campaignId: EntityIdSchema,
   name: z.string().min(1),
+  floors: z.array(FloorSchema).max(500).optional(),
   mapAssetId: EntityIdSchema.nullable().default(null),
   widthPx: z.number().positive().default(1400),
   heightPx: z.number().positive().default(1000),

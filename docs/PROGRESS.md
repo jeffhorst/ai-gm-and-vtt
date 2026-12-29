@@ -9,7 +9,7 @@
 - [x] **Phase 4**: Native TypeScript MCP Server (Antigravity & Codex) + Optional Direct Gemini/OpenAI Mode *(Completed 2026-12-29)*
 - [x] **Phase 5**: Long-Horizon Campaign Memory, Chapter Compaction & Overland Hex Play *(Completed 2026-12-29)*
 - [x] **Phase 6**: PF1e Adventure Path & Standalone Module PDF Ingestion + Review Studio ([guide](MODULES.md))
-- [ ] **Phase 7**: World & Campaign Forge, 2D Procedural Map Forge & AI GM Eval Harness *(Next)*
+- [x] **Phase 7**: World & Campaign Forge, 2D Procedural Map Forge & AI GM Eval Harness ([guide](FORGE.md))
 
 ---
 
@@ -52,6 +52,8 @@
 - Added validated ModulePackage v1 imports, private campaign memory entries, NPC dossiers, room and encounter blueprints, a GM library, and explicit party sharing.
 - Tested with synthetic PDF and text input in Chrome, including selective approval, map activation and handout visibility. Automated tests cover parsing, authorization, replay, undo, redo and restore.
 
-### Handoff for Phase 7
+## Phase 7 — World generation, battlemaps and AI GM evaluation
 
-Use the same ModulePackage v1 schema and approval flow for generated campaigns. Extend the map representation for native geometry and add the AI GM evaluation harness.
+- Added seeded regional campaign and standalone battlemap generation, private Atlas regions, quests, faction clocks, NPCs and PF1e encounter targets through the shared ModulePackage v1 workflow.
+- Added native floors, walls, doors, lights, scene activation and party placement. Creating a live battlemap remains an explicit GM action.
+- Added the read-only `forge_module` tool and a repeatable offline evaluation command. See the [Forge guide](FORGE.md) for settings, limits and scenario coverage.

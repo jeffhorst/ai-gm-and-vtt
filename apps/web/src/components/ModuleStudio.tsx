@@ -9,6 +9,7 @@ import {
 import { useRef, useState } from 'react';
 import { vttApi } from '../lib/api.js';
 import { extractText } from '../lib/module-text.js';
+import { FloorPlan, Forge } from './Forge.js';
 import './module-studio.css';
 
 type Draft = ModuleAsset & { approved?: boolean; rowId?: number };
@@ -169,7 +170,7 @@ export function ModuleStudio({ state, close, commit, publish }: Props) {
     [a.kind, a.title, a.source, a.text].some((field) =>
       field.toLowerCase().includes(query.toLowerCase()),
     );
-  const visibleText = items.filter((a) => !a.map && matches(a) && !a.approved);
+  const visibleText = items.filter((a) => !a.map && !a.geometry && matches(a) && !a.approved);
   const [pageNo, setPageNo] = useState(1);
   const modules = Object.values(state.modules);
   async function run(work: () => Promise<void>) {
@@ -270,6 +271,7 @@ export function ModuleStudio({ state, close, commit, publish }: Props) {
               type="button"
               onClick={() => {
                 setLibrary(false);
+                setKind('standalone');
                 setTitle('');
                 setItems([]);
                 search('');
@@ -318,6 +320,7 @@ export function ModuleStudio({ state, close, commit, publish }: Props) {
                 value={kind}
                 onChange={(e) => setKind(e.target.value as typeof kind)}
               >
+                {kind === 'generated' && <option value="generated">Generated module</option>}
                 <option value="standalone">Standalone module</option>
                 <option value="adventure-path">Adventure Path</option>
               </select>
@@ -332,7 +335,14 @@ export function ModuleStudio({ state, close, commit, publish }: Props) {
             </div>
           )}
           {!item ? (
-            <div className="m-auto max-w-lg space-y-4 p-6 overflow-auto">
+            <div className="m-auto max-w-xl space-y-4 p-6 overflow-auto">
+              <Forge
+                onDraft={(pkg) => {
+                  setTitle(pkg.title);
+                  setKind(pkg.kind);
+                  add(pkg.assets);
+                }}
+              />
               <h3 className="text-xl">Review an adventure</h3>
               <p className="text-slate-300">
                 Add one or more PDFs, text files or Markdown chapters. Extraction runs in this
@@ -382,7 +392,9 @@ export function ModuleStudio({ state, close, commit, publish }: Props) {
                         )
                       ) {
                         setItems(
-                          items.map((a) => (!a.map && matches(a) ? { ...a, approved: true } : a)),
+                          items.map((a) =>
+                            !a.map && !a.geometry && matches(a) ? { ...a, approved: true } : a,
+                          ),
                         );
                       }
                     }}
@@ -425,7 +437,9 @@ export function ModuleStudio({ state, close, commit, publish }: Props) {
                 <div className="flex gap-2">
                   <select
                     aria-label="Entry type"
-                    disabled={library || !!item.map}
+                    disabled={
+                      library || !!item.map || !!item.geometry || !!item.hex || !!item.budget
+                    }
                     value={item.kind}
                     onChange={(e) => {
                       compare('');
@@ -433,7 +447,7 @@ export function ModuleStudio({ state, close, commit, publish }: Props) {
                     }}
                   >
                     {assetKinds
-                      .filter((k) => k !== 'map' || item.map)
+                      .filter((k) => !['map', 'battlemap', 'hex'].includes(k) || k === item.kind)
                       .map((k) => (
                         <option key={k}>{k}</option>
                       ))}
@@ -449,6 +463,26 @@ export function ModuleStudio({ state, close, commit, publish }: Props) {
                     }}
                   />
                 </div>
+                {item.geometry && (
+                  <>
+                    <FloorPlan geometry={item.geometry} />
+                    <p className="text-xs text-slate-400">
+                      {item.geometry.grid.feetPerCell} ft / square ·{' '}
+                      {item.geometry.walls.filter((w) => w.type === 'door').length} doors ·{' '}
+                      {item.geometry.lights.length} lights
+                    </p>
+                  </>
+                )}
+                {item.hex && (
+                  <p>
+                    Hex ({item.hex.q}, {item.hex.r}) · {item.hex.terrain}
+                  </p>
+                )}
+                {item.budget && (
+                  <p>
+                    Target CR {item.budget.cr} · {item.budget.xp} XP
+                  </p>
+                )}
                 {item.map && (
                   <MapEditor
                     map={item.map}
@@ -482,16 +516,18 @@ export function ModuleStudio({ state, close, commit, publish }: Props) {
                   </div>
                 )}
                 {library ? (
-                  ['handout', 'read-aloud', 'map'].includes(item.kind) && (
+                  ['handout', 'read-aloud', 'map', 'battlemap'].includes(item.kind) && (
                     <button
                       type="button"
                       onClick={() =>
                         void run(async () => {
                           if (
                             !confirm(
-                              item.map
-                                ? 'Replace the active scene map for the whole party?'
-                                : 'Share the title and text with the party?',
+                              item.geometry
+                                ? 'Show the title and floor plan to the party and place public PCs and companions in the new scene?'
+                                : item.map
+                                  ? 'Replace the active scene map for the whole party?'
+                                  : 'Share the title and text with the party?',
                             )
                           )
                             return;
@@ -500,12 +536,16 @@ export function ModuleStudio({ state, close, commit, publish }: Props) {
                         })
                       }
                     >
-                      {item.map ? 'Apply map to active scene' : 'Share with party'}
+                      {item.geometry
+                        ? 'Create & activate scene'
+                        : item.map
+                          ? 'Apply map to active scene'
+                          : 'Share with party'}
                     </button>
                   )
                 ) : (
                   <div className="flex flex-wrap gap-3 items-center">
-                    {!item.map && (
+                    {!item.map && !item.geometry && !item.hex && !item.budget && (
                       <button
                         type="button"
                         onClick={() => {

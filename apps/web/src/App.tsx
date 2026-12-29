@@ -149,7 +149,13 @@ export function App() {
   );
 
   // Record incoming DomainEvents into unread tab badges, UPDATED pills, and click-to-jump toasts
+  const seenEvents = useRef(new Set<string>());
   const handleDomainEvent = useCallback((event: DomainEvent) => {
+    // HTTP receipts and the websocket can deliver the same event in either order.
+    const seen = seenEvents.current;
+    if (seen.has(event.eventId)) return;
+    seen.add(event.eventId);
+    if (seen.size > 256) seen.delete(seen.values().next().value ?? '');
     setRecentEvents((prev) => {
       if (prev.some((e) => e.eventId === event.eventId)) return prev;
       return [...prev.slice(-49), event];
@@ -955,6 +961,7 @@ export function App() {
                 actors={actorsList}
                 selectedActorId={selectedActorId}
                 targetActorId={targetActorId}
+                sceneActorIds={sceneTokens.map((t) => t.actorId)}
                 containers={containersList}
                 items={itemsList}
                 diceMode={diceMode}
@@ -1284,6 +1291,22 @@ export function App() {
                     </select>
                   </div>
                 )}
+                {isGm && perspective === 'gm' && state && Object.keys(state.scenes).length > 1 && (
+                  <select
+                    aria-label="Active scene"
+                    className="bg-slate-900 text-xs max-w-40"
+                    value={activeScene?.id}
+                    onChange={(e) =>
+                      void dispatchCmd('scene.activate', { sceneId: e.target.value })
+                    }
+                  >
+                    {Object.values(state.scenes).map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.name}
+                      </option>
+                    ))}
+                  </select>
+                )}
                 {activeScene && (
                   <span className="text-[10px] text-slate-500">
                     {activeScene.name} • Ambient: {activeScene.ambientLight}
@@ -1543,7 +1566,22 @@ export function App() {
           }}
           publish={async (asset) => {
             const cid = state.campaign.id;
-            if (asset.map) {
+            if (asset.geometry) {
+              const result = await vttApi.dispatchCommand(cid, 'scene.upsert', {
+                activate: true,
+                placeParty: true,
+                scene: {
+                  id: `forge-${crypto.randomUUID()}`,
+                  campaignId: cid,
+                  name: asset.title,
+                  ...asset.geometry,
+                  ambientLight: 'dim',
+                  fogEnabled: true,
+                },
+              });
+              setState(result.state);
+              setCenterView('map');
+            } else if (asset.map) {
               if (!activeScene) throw new Error('Select a scene first.');
               const { width, height, jpeg, grid } = asset.map;
               const uploaded = await vttApi.uploadMap(cid, {
