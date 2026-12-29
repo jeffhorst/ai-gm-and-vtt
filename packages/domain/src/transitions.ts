@@ -196,6 +196,27 @@ export const CommandPayloadSchemas = {
     body: z.string().min(1),
     visibility: VisibilityScopeSchema.optional(),
   }),
+  'actor.consume_spell_slot': z.object({
+    actorId: EntityIdSchema,
+    spellName: z.string().min(1),
+    slotCost: z.number().int().positive().default(1),
+  }),
+  'actor.set_conditions': z.object({
+    actorId: EntityIdSchema,
+    conditions: z.array(ActiveConditionSchema),
+  }),
+  'rules.record_roll': z.object({
+    label: z.string().min(1),
+    actorId: EntityIdSchema.nullable().default(null),
+    mode: z.enum(['digital', 'physical']).default('digital'),
+    expression: z.string().min(1),
+    total: z.number().int(),
+    dc: z.number().int().nullable().default(null),
+    success: z.boolean().nullable().default(null),
+    summary: z.string().min(1),
+    details: z.record(z.unknown()).default({}),
+    visibility: VisibilityScopeSchema.default('party'),
+  }),
 } as const;
 
 export type SupportedCommandType = keyof typeof CommandPayloadSchemas;
@@ -208,6 +229,7 @@ export interface TransitionResult {
 const PLAYER_ALLOWED_COMMANDS = new Set<string>([
   'token.move',
   'actor.spend_resource',
+  'actor.consume_spell_slot',
   'inventory.equip_item',
   'inventory.unequip_item',
   'inventory.transfer_item',
@@ -215,6 +237,7 @@ const PLAYER_ALLOWED_COMMANDS = new Set<string>([
   'loot.claim_item',
   'loot.claim_currency',
   'message.post',
+  'rules.record_roll',
 ]);
 
 export function assertCommandAuthorized(state: CampaignState, command: CommandEnvelope): void {
@@ -984,6 +1007,18 @@ export function applyCommandToState(params: {
       if (combat.turnIndex >= combat.combatants.length) {
         combat.turnIndex = 0;
         combat.round += 1;
+        // Decrement timed condition durations across combatants on round wrap.
+        for (const c of combat.combatants) {
+          const actor = nextState.actors[c.actorId];
+          if (!actor) continue;
+          actor.conditions = actor.conditions
+            .map((cond) =>
+              cond.remainingRounds === null
+                ? cond
+                : { ...cond, remainingRounds: cond.remainingRounds - 1 },
+            )
+            .filter((cond) => cond.remainingRounds === null || cond.remainingRounds > 0);
+        }
       }
       const activeCombatant = combat.combatants[combat.turnIndex];
       if (!activeCombatant) throw new Error('Active combatant missing.');
@@ -1062,6 +1097,63 @@ export function applyCommandToState(params: {
         entityId: messageId,
         summary: `${senderName} posted in ${channel.name}.`,
         severity: channel.kind === 'relic' || channel.kind === 'whisper' ? 'highlight' : 'info',
+      };
+      break;
+    }
+
+    case 'actor.consume_spell_slot': {
+      const { actorId, spellName, slotCost } = CommandPayloadSchemas[
+        'actor.consume_spell_slot'
+      ].parse(command.payload);
+      const actor = nextState.actors[actorId];
+      if (!actor) throw new Error(`Actor not found: ${actorId}`);
+      const spell = actor.spellsPrepared.find(
+        (s) => s.name.toLowerCase() === spellName.toLowerCase(),
+      );
+      if (!spell) throw new Error(`Prepared spell not found: ${spellName}`);
+      if (!spell.unlimited) {
+        if (spell.castsLeft < slotCost) {
+          throw new Error(
+            `Insufficient prepared slots for ${spell.name} (${spell.castsLeft} < ${slotCost}).`,
+          );
+        }
+        spell.castsLeft -= slotCost;
+      }
+      visibility = actor.visibility;
+      uiAttention = {
+        domains: ['character'],
+        entityId: actor.id,
+        summary: `${actor.name} cast ${spell.name} (remaining: ${spell.unlimited ? 'at-will' : spell.castsLeft}).`,
+        severity: 'info',
+      };
+      break;
+    }
+
+    case 'actor.set_conditions': {
+      const { actorId, conditions } = CommandPayloadSchemas['actor.set_conditions'].parse(
+        command.payload,
+      );
+      const actor = nextState.actors[actorId];
+      if (!actor) throw new Error(`Actor not found: ${actorId}`);
+      actor.conditions = conditions;
+      visibility = actor.visibility;
+      uiAttention = {
+        domains: ['character', 'combat'],
+        entityId: actor.id,
+        summary: `${actor.name} conditions updated (${conditions.map((c) => c.name).join(', ') || 'none'}).`,
+        severity: 'highlight',
+      };
+      break;
+    }
+
+    case 'rules.record_roll': {
+      const rollData = CommandPayloadSchemas['rules.record_roll'].parse(command.payload);
+      visibility = rollData.visibility;
+      uiAttention = {
+        domains: ['combat', 'chronicle'],
+        entityId: rollData.actorId ?? undefined,
+        summary: rollData.summary,
+        severity: 'info',
       };
       break;
     }
