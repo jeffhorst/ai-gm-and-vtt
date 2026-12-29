@@ -1,0 +1,28 @@
+# Dependencies & build outputs
+node_modules/
+dist/
+build/
+.turbo/
+*.tsbuildinfo
+
+# Local SQLite databases & runtime data (never commit 245 MB pf1e.sqlite or campaign saves)
+data/
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+*.db
+*.db-shm
+*.db-wal
+!fixtures/pf1e-test.sqlite
+
+# Environment & local logs
+.env
+.env.local
+.env.*.local
+*.log
+.pids/
+
+# OS & editor junk
+.DS_Store
+Thumbs.db
+.vscode/settings.json

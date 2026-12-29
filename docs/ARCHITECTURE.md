@@ -1,0 +1,79 @@
+# Architecture — AI GM & 2D VTT (Pathfinder 1e)
+
+> Living architecture reference updated at the end of every phase.
+
+---
+
+## 1. High-Level Topology
+
+One authoritative TypeScript + Local SQLite engine serves three synchronized clients:
+1. **Docked 2D Browser VTT (`apps/web`)**: PixiJS v8 WebGL tactical battlemap + SVG cartographic Atlas hex view + interactive PF1e Character Sheet, Party Gear, NPC Hub, Quests, Compendium Codex, and Voice STT/TTS.
+2. **Native TypeScript MCP Server (`apps/mcp-server`)**: Primary AI GM control channel for **Antigravity (Gemini)** and **Codex (ChatGPT)** over `stdio` and Streamable HTTP.
+3. **Optional Direct LLM Orchestrator (`packages/ai-gm`)**: Pluggable **Gemini** and **OpenAI (ChatGPT)** API runner sharing the exact same Tool Engine for standalone in-browser or LAN play.
+
+```
+[ Browser 2D VTT (React + PixiJS v8 + Voice) ] <-- HTTP/WS --> [ apps/server (Fastify + CommandEngine) ]
+[ Antigravity / Codex ] <--- MCP ---> [ apps/mcp-server ] <---> [ packages/ai-gm (Tools + Perception) ]
+                                                                          |
+                                                +-------------------------+-------------------------+
+                                                |                                                   |
+                                      [ packages/rules-pf1e ]                           [ Dual Local SQLite ]
+                                   (stackTypedTerms, LOS, Lighting,               - data/campaign.sqlite (RW, WAL)
+                                    Encumbrance, .por, HTML Enricher)             - data/pf1e.sqlite (RO Sidecar)
+```
+
+---
+
+## 2. Workspace Package Boundaries (Strictly Enforced)
+
+| Package / App | Responsibility | Allowed Internal Dependencies | Forbidden Dependencies |
+| :--- | :--- | :--- | :--- |
+| `packages/domain` | Canonical Zod schemas & TS types (Campaign, 2D Scene, Atlas Hexes, Encounter Blueprints, Actors, Tokens, Containers/Party Gear, NPCs, Quests, Factions, Commands with `op_id`, DomainEvents with `uiAttention`, VisibilityScope, ModulePackage v1) | None | Fastify, SQLite, Drizzle, React, PixiJS, LLM SDKs |
+| `packages/rules-pf1e` | Pure deterministic PF1e math (`stackTypedTerms`, live sheet recompute, encumbrance, undead HD control, 2D LOS/lighting/5-10-5, dual digital/physical dice), Hero Lab `.por` parser, `pf1e.sqlite` contracts & HTML-to-structured enrichers | `packages/domain` | Fastify, SQLite drivers, React, PixiJS, LLM SDKs |
+| `packages/ai-gm` | Unified AI GM Tool Registry, Live 2D + Campaign Perception Snapshot Builder, Modular GM Role Playbooks, `detectPrivateLeak`, Provider-Agnostic Gemini/OpenAI LLM Adapter | `packages/domain`, `packages/rules-pf1e` | Fastify, React, PixiJS, raw SQLite drivers |
+| `apps/server` | Fastify HTTP + WebSocket server, Drizzle SQLite persistence (`data/campaign.sqlite`), read-only `data/pf1e.sqlite` sidecar adapter, `CommandEngine`, server-side Visibility Projections, LAN auth/lobby | `packages/domain`, `packages/rules-pf1e`, `packages/ai-gm` | React, PixiJS |
+| `apps/mcp-server` | Native TypeScript MCP Server (`stdio` + Streamable HTTP) exposing `packages/ai-gm` tools & campaign resources to Antigravity & Codex | `packages/domain`, `packages/ai-gm` | React, PixiJS |
+| `apps/web` | Docked React + Vite + Tailwind 2D VTT, PixiJS v8 tactical canvas, SVG Atlas hex view, live Character Sheet, Party Gear, NPC Hub, Quests, Voice STT/TTS | `packages/domain`, `packages/rules-pf1e` | Fastify, SQLite, Drizzle, Node-only `fs` modules |
+
+---
+
+## 3. Dual Local SQLite Storage Design
+
+1. **`data/campaign.sqlite` (Read/Write, WAL Mode, Drizzle ORM)**:
+   - Stores all mutable campaign state, event store (`domain_events` with `op_id` deduplication & `ui_attention_json`), snapshots, chapters, actors, containers/party gear, NPCs, quests, Atlas hexes, encounter blueprints, custom compendium overlays, and cached HTML-parsed statblocks.
+   - Kept lean so backups and LAN syncs are fast and portable.
+2. **`data/pf1e.sqlite` (Read-Only Sidecar, Gitignored)**:
+   - Configured via `PF1E_DB_PATH` (defaults to `data/pf1e.sqlite`).
+   - Houses the user's pre-built 245 MB Pathfinder 1e database:
+     - `pf1e_rules` (27,390 rows — Bestiary, Magic Items, Classes, Spells, Feats, Traits, Equipment, Gamemastering incl. Conditions & Kingdom Building, Alternative Rule Systems, Races, Skills).
+     - `pf1e_codex_nodes` (53,401 rows — hierarchical Codex browser tree).
+     - `pf1e_rules_fts` (FTS5 full-text index).
+   - Never mutated by the application; custom overrides live in `campaign.sqlite`.
+   - Phase 2 ships a schema-identical ~200 KB `fixtures/pf1e-test.sqlite` for fast offline CI testing.
+
+---
+
+## 4. Command, Event & UI Attention Protocol
+
+1. **Idempotent Commands**: Every command carries `{ commandId, opId, campaignId, type, payload, issuedBy }` validated by Zod. Duplicate `opId` calls return the verified original receipt without re-applying mutations.
+2. **Domain Events + `uiAttention`**: Every committed mutation appends a monotonically sequenced `DomainEvent` tagged with:
+   ```ts
+   uiAttention?: {
+     domains: Array<'map' | 'atlas' | 'quests' | 'npcs' | 'character' | 'party_gear' | 'chronicle' | 'combat'>;
+     entityId?: string;
+     summary: string;
+     severity: 'info' | 'highlight' | 'urgent';
+   }
+   ```
+   The web client uses this single stream to drive docked tab unread counters, click-to-jump update toasts, and `NEW`/`UPDATED` pills automatically.
+3. **Visibility Projections**: Every REST response and WebSocket event passes through server-side visibility filters enforcing `gm_only`, `party`, and `actor:<id>` scopes before leaving `apps/server`.
+4. **WebSocket Convention**: `GET /ws/campaigns/:campaignId?sinceSeq=N` streams sequenced, visibility-filtered `DomainEvent` envelopes plus ephemeral realtime signals (`camera_focus`, `square_ping`, `tts_speak`, `presence`).
+
+---
+
+## 5. Golden Test Fixtures
+
+- Primary character thread (preserved intact at repo root and indexed via `fixtures/dexter/manifest.json`):
+  - `Dexter1.por` — Level 1 Human Necromancer Hero Lab portfolio (+ `Horse, light` minion).
+  - `dexter_avatar.jpg` — Portrait & token artwork.
+  - `dexter_background.txt` — Backstory, Governor Hadrian Voss intrigue, and *The Pale Signet of Nightshade* scaling intelligent relic.

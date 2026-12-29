@@ -1,0 +1,128 @@
+import { z } from 'zod';
+import { EntityIdSchema, VisibilityScopeSchema } from './ids.js';
+
+export const GridTypeSchema = z.enum(['square', 'hex']);
+export type GridType = z.infer<typeof GridTypeSchema>;
+
+export const DiagonalRuleModeSchema = z.enum(['5-10-5', '1-1-1', 'euclidean']);
+export type DiagonalRuleMode = z.infer<typeof DiagonalRuleModeSchema>;
+
+export const GridStateSchema = z.object({
+  type: GridTypeSchema.default('square'),
+  cellSizePx: z.number().positive().default(70),
+  offsetX: z.number().default(0),
+  offsetY: z.number().default(0),
+  feetPerCell: z.number().positive().default(5),
+  diagonalRule: DiagonalRuleModeSchema.default('5-10-5'),
+  visible: z.boolean().default(true),
+  color: z.string().default('#ffffff'),
+  opacity: z.number().min(0).max(1).default(0.25),
+});
+export type GridState = z.infer<typeof GridStateSchema>;
+
+export const WallSegmentSchema = z.object({
+  id: EntityIdSchema,
+  type: z.enum(['wall', 'door']),
+  x1: z.number(),
+  y1: z.number(),
+  x2: z.number(),
+  y2: z.number(),
+  open: z.boolean().default(false),
+  locked: z.boolean().default(false),
+  secret: z.boolean().default(false),
+  revealed: z.boolean().default(false),
+});
+export type WallSegment = z.infer<typeof WallSegmentSchema>;
+
+export const AmbientLightLevelSchema = z.enum(['bright', 'normal', 'dim', 'darkness']);
+export type AmbientLightLevel = z.infer<typeof AmbientLightLevelSchema>;
+
+export const VisionModeSchema = z.enum(['normal', 'low-light', 'darkvision']);
+export type VisionMode = z.infer<typeof VisionModeSchema>;
+
+export const LightKindSchema = z.enum(['mundane', 'light-spell', 'darkness-spell']);
+export type LightKind = z.infer<typeof LightKindSchema>;
+
+export const LightSourceSchema = z.object({
+  id: EntityIdSchema,
+  name: z.string().min(1),
+  kind: LightKindSchema,
+  spellLevel: z.number().int().min(0).max(9).default(0),
+  x: z.number(),
+  y: z.number(),
+  attachedTokenId: EntityIdSchema.nullable().default(null),
+  enabled: z.boolean().default(true),
+  innerRadiusFt: z.number().min(0),
+  outerRadiusFt: z.number().min(0),
+  color: z.string().default('#ffb347'),
+});
+export type LightSource = z.infer<typeof LightSourceSchema>;
+
+export const MapPinSchema = z.object({
+  id: EntityIdSchema,
+  label: z.string().min(1),
+  x: z.number(),
+  y: z.number(),
+  icon: z.string().default('pin'),
+  linkedQuestId: EntityIdSchema.nullable().default(null),
+  linkedNpcId: EntityIdSchema.nullable().default(null),
+  linkedSceneId: EntityIdSchema.nullable().default(null),
+  visibility: VisibilityScopeSchema.default('party'),
+});
+export type MapPin = z.infer<typeof MapPinSchema>;
+
+export const Scene2DSchema = z.object({
+  id: EntityIdSchema,
+  campaignId: EntityIdSchema,
+  name: z.string().min(1),
+  mapAssetId: EntityIdSchema.nullable().default(null),
+  widthPx: z.number().positive().default(1400),
+  heightPx: z.number().positive().default(1000),
+  grid: GridStateSchema,
+  ambientLight: AmbientLightLevelSchema.default('normal'),
+  lightingEnabled: z.boolean().default(true),
+  fogEnabled: z.boolean().default(true),
+  walls: z.array(WallSegmentSchema).default([]),
+  lights: z.array(LightSourceSchema).default([]),
+  pins: z.array(MapPinSchema).default([]),
+});
+export type Scene2D = z.infer<typeof Scene2DSchema>;
+
+export const AtlasSiteIconSchema = z.enum([
+  'post',
+  'camp',
+  'fort',
+  'tree',
+  'mine',
+  'leaf',
+  'passage',
+  'ruin',
+  'town',
+]);
+export type AtlasSiteIcon = z.infer<typeof AtlasSiteIconSchema>;
+
+export const AtlasHexSiteSchema = z.object({
+  id: EntityIdSchema,
+  campaignId: EntityIdSchema,
+  name: z.string().min(1),
+  q: z.number().int(),
+  r: z.number().int(),
+  terrain: z.string().min(1),
+  icon: AtlasSiteIconSchema.default('passage'),
+  surveyed: z.boolean().default(false),
+  linkedSceneId: EntityIdSchema.nullable().default(null),
+  notes: z.string().default(''),
+  visibility: VisibilityScopeSchema.default('party'),
+});
+export type AtlasHexSite = z.infer<typeof AtlasHexSiteSchema>;
+
+export const EncounterBlueprintSchema = z.object({
+  id: EntityIdSchema,
+  name: z.string().min(1),
+  grid: GridStateSchema,
+  ambientLight: AmbientLightLevelSchema.default('normal'),
+  walls: z.array(WallSegmentSchema).default([]),
+  lights: z.array(LightSourceSchema).default([]),
+  notes: z.string().default(''),
+});
+export type EncounterBlueprint = z.infer<typeof EncounterBlueprintSchema>;

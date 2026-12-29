@@ -1,0 +1,52 @@
+{
+  "id": "dexter-nightshade",
+  "name": "Dexter Nightshade",
+  "ruleset": "pf1e",
+  "files": {
+    "portfolio": "../../Dexter1.por",
+    "avatar": "../../dexter_avatar.jpg",
+    "background": "../../dexter_background.txt"
+  },
+  "expectedGoldenStats": {
+    "race": "Human",
+    "classSummary": "Wizard (Necromancy) 1",
+    "alignment": "NE",
+    "size": "Medium",
+    "hpMax": 6,
+    "ac": {
+      "normal": 11,
+      "touch": 11,
+      "flatFooted": 10
+    },
+    "saves": {
+      "fort": 0,
+      "ref": 1,
+      "will": 3
+    },
+    "abilities": {
+      "str": 10,
+      "dex": 13,
+      "con": 10,
+      "int": 18,
+      "wis": 12,
+      "cha": 16
+    },
+    "minions": ["Horse, light"],
+    "oppositionSchools": ["Enchantment", "Illusion"],
+    "trackedResources": {
+      "Grave Touch": 7,
+      "Turn Undead": 7,
+      "Arcane Bond": 1,
+      "Wand of magic missile": 50,
+      "Potion of cure light wounds": 2,
+      "Unholy water": 2,
+      "Trail rations": 30
+    },
+    "intelligentRelic": {
+      "name": "The Pale Signet of Nightshade",
+      "persona": "Lord Valerius Nightshade",
+      "stage": 1,
+      "visibility": "actor_only"
+    }
+  }
+}
