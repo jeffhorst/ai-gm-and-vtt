@@ -23,6 +23,7 @@ import {
   type VisibilityScope,
   VisibilityScopeSchema,
 } from './ids.js';
+import { ModuleImportSchema, installModule } from './module.js';
 import {
   AtlasHexSiteSchema,
   EncounterBlueprintSchema,
@@ -36,6 +37,7 @@ import {
 import type { CampaignState } from './state.js';
 
 export const CommandPayloadSchemas = {
+  'module.import': ModuleImportSchema,
   'scene.upsert': z.object({
     scene: Scene2DSchema,
     activate: z.boolean().default(false),
@@ -336,6 +338,18 @@ export function applyCommandToState(params: {
   let uiAttention: UiAttention | undefined;
 
   switch (command.type as SupportedCommandType) {
+    case 'module.import': {
+      const { package: pkg } = ModuleImportSchema.parse(command.payload);
+      installModule(nextState, pkg, eventId, nowIso);
+      visibility = 'gm_only';
+      uiAttention = {
+        domains: ['chronicle'],
+        entityId: eventId,
+        summary: `Imported ${pkg.assets.length} assets from ${pkg.title}.`,
+        severity: 'highlight',
+      };
+      break;
+    }
     case 'scene.upsert': {
       const { scene, activate } = CommandPayloadSchemas['scene.upsert'].parse(command.payload);
       nextState.scenes[scene.id] = scene;
@@ -1235,7 +1249,8 @@ export function applyCommandToState(params: {
     opId: command.opId,
     campaignId: command.campaignId,
     type: command.type,
-    payload: command.payload,
+    payload:
+      command.type === 'module.import' ? { module: nextState.modules[eventId] } : command.payload,
     visibility,
     uiAttention,
     occurredAt: nowIso,

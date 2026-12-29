@@ -1,0 +1,54 @@
+.studio {
+  width: min(1100px, 96vw);
+  height: min(820px, 94vh);
+}
+.studio :is(input:not([type="checkbox"]), textarea, select) {
+  background: #0f172a;
+  border: 1px solid #334155;
+  border-radius: 6px;
+  padding: 7px 9px;
+}
+.studio button,
+.studio .pick {
+  cursor: pointer;
+  border-radius: 6px;
+  background: #273449;
+  padding: 7px 12px;
+}
+.studio button:hover,
+.studio .pick:hover {
+  background: #354967;
+}
+.studio .primary {
+  background: #fcd34d;
+  color: #0f172a;
+  font-weight: 600;
+}
+.studio button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.studio button.row {
+  border-radius: 0;
+  width: 100%;
+  text-align: left;
+  background: transparent;
+  padding: 10px 16px;
+  border-left: 3px solid transparent;
+}
+.studio button.row:hover {
+  background: #1e293b;
+}
+.studio button.row[aria-current="true"] {
+  background: #1e293b;
+  border-color: #fcd34d;
+}
+.studio input[type="checkbox"] {
+  accent-color: #34d399;
+}
+.studio textarea {
+  line-height: 1.65;
+}
+.studio :focus-visible {
+  outline: 2px solid #7dd3fc;
+}

@@ -1,4 +1,4 @@
-import type { CampaignState, DomainEvent, PendingRollRequest } from '@aigm/domain';
+import type { CampaignState, DomainEvent, ModulePackage, PendingRollRequest } from '@aigm/domain';
 import type { ParsedBestiaryBlueprint, ParsedPf1eSpell, Pf1eCodexNodeRow } from '@aigm/rules-pf1e';
 
 export interface HealthResponse {
@@ -67,6 +67,12 @@ async function apiJson<T>(url: string, init?: RequestInit): Promise<T> {
 }
 
 export const vttApi = {
+  getModule(campaignId: string, id: string): Promise<ModulePackage> {
+    return apiJson(
+      `/api/campaigns/${encodeURIComponent(campaignId)}/modules/${encodeURIComponent(id)}`,
+    );
+  },
+
   getHealth(): Promise<HealthResponse> {
     return apiJson('/api/health');
   },
@@ -89,7 +95,7 @@ export const vttApi = {
   getCampaignState(
     campaignId: string,
     perspective: PerspectiveOptions = { viewAs: 'gm' },
-  ): Promise<{ state: CampaignState }> {
+  ): Promise<{ state: CampaignState; perspective: { role: 'gm' | 'player' } }> {
     const params = new URLSearchParams();
     params.set('viewAs', perspective.viewAs);
     if (perspective.actorId) params.set('actorId', perspective.actorId);

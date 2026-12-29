@@ -6,6 +6,8 @@ import {
   CommandEnvelopeSchema,
   type DomainEvent,
   DomainEventSchema,
+  type ModulePackage,
+  ModulePackageSchema,
   type ViewerContext,
   applyCommandToState,
   createEmptyCampaignState,
@@ -27,6 +29,7 @@ export interface CampaignExportBundle {
   readonly exportedAt: string;
   readonly state: CampaignState;
   readonly events: readonly DomainEvent[];
+  readonly modules?: Record<string, ModulePackage>;
 }
 
 export type CampaignEventListener = (campaignId: string, event: DomainEvent) => void;
@@ -391,6 +394,11 @@ export class CommandEngine {
         nowIso,
       });
 
+      // Store heavy image data once. Snapshots control which packages are reachable.
+      if (command.type === 'module.import') {
+        this.storeModule(command.campaignId, eventId, command.payload.package);
+      }
+
       // Discard redo branch if dispatching after an Undo.
       db.prepare('DELETE FROM snapshots WHERE campaign_id = ? AND history_index > ?').run(
         command.campaignId,
@@ -699,6 +707,27 @@ export class CommandEngine {
     };
   }
 
+  private storeModule(campaignId: string, id: string, data: unknown): void {
+    const pkg = ModulePackageSchema.parse(data);
+    this.handle.sqlite
+      .prepare('INSERT INTO module_packages (campaign_id, id, package_json) VALUES (?, ?, ?)')
+      .run(campaignId, id, JSON.stringify(pkg));
+  }
+
+  private readModule(campaignId: string, id: string): ModulePackage {
+    const row = this.handle.sqlite
+      .prepare('SELECT package_json FROM module_packages WHERE campaign_id = ? AND id = ?')
+      .get(campaignId, id) as { package_json: string } | undefined;
+    if (!row) throw new Error('Missing module package.');
+    return ModulePackageSchema.parse(JSON.parse(row.package_json));
+  }
+
+  getModule(campaignId: string, id: string, viewer: ViewerContext): ModulePackage | null {
+    if (viewer.role !== 'gm' || !Object.hasOwn(this.loadRawState(campaignId).state.modules, id))
+      return null;
+    return this.readModule(campaignId, id);
+  }
+
   exportCampaignJson(campaignId: string): CampaignExportBundle {
     const { state } = this.loadRawState(campaignId);
     const gmViewer: ViewerContext = { userId: 'export', role: 'gm', actorIds: [] };
@@ -706,6 +735,9 @@ export class CommandEngine {
     return {
       format: 'aigm.campaign.export.v1',
       exportedAt: new Date().toISOString(),
+      modules: Object.fromEntries(
+        Object.keys(state.modules).map((id) => [id, this.readModule(campaignId, id)]),
+      ),
       state,
       events,
     };
@@ -764,6 +796,9 @@ export class CommandEngine {
         )
         .run(targetId, stateToStore.campaign.revision, JSON.stringify(stateToStore), nowIso);
 
+      for (const id of Object.keys(stateToStore.modules)) {
+        this.storeModule(targetId, id, bundle.modules?.[id]);
+      }
       this.syncRelationalTables(stateToStore, 0);
       this.logAudit(targetId, ownerUserId, 'campaign.restored', {
         sourceRevision: stateToStore.campaign.revision,

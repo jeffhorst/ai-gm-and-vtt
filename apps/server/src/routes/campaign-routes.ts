@@ -151,6 +151,17 @@ export function registerCampaignRoutes(params: {
     return reply.send({ state, perspective: effectiveViewer });
   });
 
+  app.get<{ Params: { campaignId: string; id: string } }>(
+    '/api/campaigns/:campaignId/modules/:id',
+    async (req, reply) => {
+      const ctx = requireViewer(req, req.params.campaignId);
+      if (ctx?.viewer.role !== 'gm') return reply.code(403).send({ error: 'GM role required.' });
+      const pkg = engine.getModule(req.params.campaignId, req.params.id, ctx.viewer);
+      if (!pkg) return reply.code(404).send({ error: 'Module not found.' });
+      return reply.header('Cache-Control', 'no-store').send(pkg);
+    },
+  );
+
   app.post<{ Params: { campaignId: string } }>(
     '/api/campaigns/:campaignId/maps',
     async (req, reply) => {

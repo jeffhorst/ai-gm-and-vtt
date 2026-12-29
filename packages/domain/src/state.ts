@@ -16,6 +16,7 @@ import {
   TokenSchema,
 } from './entities.js';
 import { EntityIdSchema, IsoTimestampSchema, type ViewerRoleSchema } from './ids.js';
+import { ModuleRecordSchema } from './module.js';
 import {
   AtlasHexSiteSchema,
   AtlasRouteStopSchema,
@@ -38,6 +39,7 @@ export type CampaignMeta = z.infer<typeof CampaignMetaSchema>;
 
 export const CampaignStateSchema = z.object({
   campaign: CampaignMetaSchema,
+  modules: z.record(EntityIdSchema, ModuleRecordSchema).default({}),
   scenes: z.record(EntityIdSchema, Scene2DSchema).default({}),
   maps: z.record(EntityIdSchema, MapAssetSchema).default({}),
   encounterBlueprints: z.record(EntityIdSchema, EncounterBlueprintSchema).default({}),

@@ -24,6 +24,7 @@ import { ChroniclePanel } from './components/ChroniclePanel.js';
 import { CombatTrackerPanel } from './components/CombatTrackerPanel.js';
 import { CompendiumPanel } from './components/CompendiumPanel.js';
 import { MapUploadModal, PhysicalRollModal, PorImportModal } from './components/ImportModals.js';
+import { ModuleStudio } from './components/ModuleStudio.js';
 import { NpcDirectoryPanel } from './components/NpcDirectoryPanel.js';
 import { PartyGearPanel } from './components/PartyGearPanel.js';
 import { QuestsPanel } from './components/QuestsPanel.js';
@@ -111,6 +112,8 @@ export function App() {
 
   // Modals
   const [porModalOpen, setPorModalOpen] = useState(false);
+  const [studioOpen, setStudioOpen] = useState(false);
+  const [isGm, setIsGm] = useState(false);
   const [mapModalOpen, setMapModalOpen] = useState(false);
   const [pendingPhysicalRoll, setPendingPhysicalRoll] = useState<PendingRollRequest | null>(null);
 
@@ -223,9 +226,11 @@ export function App() {
           const seeded = await vttApi.seedDemo();
           cid = seeded.campaignId;
           loadedState = seeded.state;
+          setIsGm(true);
         } else {
           const res = await vttApi.getCampaignState(cid, { viewAs: 'gm' });
           loadedState = res.state;
+          setIsGm(res.perspective.role === 'gm');
         }
 
         if (cancelled || !cid || !loadedState) return;
@@ -866,6 +871,15 @@ export function App() {
               >
                 Import .por
               </button>
+              {isGm && state && (
+                <button
+                  type="button"
+                  onClick={() => setStudioOpen(true)}
+                  className="rounded bg-slate-800 px-2 py-1 text-[11px] text-amber-200 hover:bg-slate-700"
+                >
+                  Modules
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => setMapModalOpen(true)}
@@ -1510,6 +1524,64 @@ export function App() {
       </div>
 
       {/* MODALS */}
+      {studioOpen && isGm && state && perspective === 'gm' && (
+        <ModuleStudio
+          state={state}
+          close={() => setStudioOpen(false)}
+          commit={async (pkg) => {
+            const result = await vttApi.dispatchCommand(
+              state.campaign.id,
+              'module.import',
+              {
+                package: pkg,
+                approved: true,
+              },
+              'module',
+            );
+            setState(result.state);
+            if (result.event) handleDomainEvent(result.event);
+          }}
+          publish={async (asset) => {
+            const cid = state.campaign.id;
+            if (asset.map) {
+              if (!activeScene) throw new Error('Select a scene first.');
+              const { width, height, jpeg, grid } = asset.map;
+              const uploaded = await vttApi.uploadMap(cid, {
+                name: 'Battlemap',
+                mimeType: 'image/jpeg',
+                dataBase64: jpeg,
+                widthPx: width,
+                heightPx: height,
+              });
+              const result = await vttApi.dispatchCommand(cid, 'scene.upsert', {
+                scene: {
+                  ...activeScene,
+                  mapAssetId: uploaded.assetId,
+                  widthPx: width,
+                  heightPx: height,
+                  grid,
+                },
+                activate: true,
+              });
+              setState(result.state);
+            } else {
+              const result = await vttApi.dispatchCommand(cid, 'journal.upsert', {
+                entry: {
+                  id: `shared-${crypto.randomUUID()}`,
+                  campaignId: cid,
+                  kind: 'handout',
+                  title: asset.title,
+                  content: asset.text,
+                  visibility: 'party',
+                  revealed: true,
+                  updatedAt: new Date().toISOString(),
+                },
+              });
+              setState(result.state);
+            }
+          }}
+        />
+      )}
       <PorImportModal
         open={porModalOpen}
         onClose={() => setPorModalOpen(false)}

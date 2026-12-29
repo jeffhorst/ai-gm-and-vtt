@@ -54,6 +54,13 @@ CREATE TABLE IF NOT EXISTS campaigns (
   updated_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS module_packages (
+  campaign_id TEXT NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
+  id TEXT NOT NULL,
+  package_json TEXT NOT NULL,
+  PRIMARY KEY (campaign_id, id)
+);
+
 CREATE TABLE IF NOT EXISTS campaign_members (
   campaign_id TEXT NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,

@@ -60,7 +60,7 @@ export async function buildServer(config: ServerConfig): Promise<BuiltServer> {
 
     return {
       ok: true,
-      phase: 5,
+      phase: 6,
       ruleset: RULESET_ID,
       renderer: '2d-pixijs-v8',
       playMode: 'solo-plus-lan',

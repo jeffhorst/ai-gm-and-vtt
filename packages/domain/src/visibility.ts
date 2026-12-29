@@ -118,6 +118,7 @@ export function projectCampaignForViewer(
 
   return {
     campaign: { ...state.campaign },
+    modules: {},
     scenes,
     maps: structuredClone(state.maps),
     encounterBlueprints: filterRecordByVisibility(state.encounterBlueprints, viewer),

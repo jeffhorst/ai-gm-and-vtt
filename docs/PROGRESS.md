@@ -8,8 +8,8 @@
 - [x] **Phase 3**: Docked 2D VTT (PixiJS v8), Integrated Atlas, Live Sheet, Party Gear, NPC Hub & Voice I/O *(Completed 2026-12-29)*
 - [x] **Phase 4**: Native TypeScript MCP Server (Antigravity & Codex) + Optional Direct Gemini/OpenAI Mode *(Completed 2026-12-29)*
 - [x] **Phase 5**: Long-Horizon Campaign Memory, Chapter Compaction & Overland Hex Play *(Completed 2026-12-29)*
-- [ ] **Phase 6**: PF1e Adventure Path & Standalone Module PDF Ingestion + Review Studio *(Next)*
-- [ ] **Phase 7**: World & Campaign Forge, 2D Procedural Map Forge & AI GM Eval Harness
+- [x] **Phase 6**: PF1e Adventure Path & Standalone Module PDF Ingestion + Review Studio ([guide](MODULES.md))
+- [ ] **Phase 7**: World & Campaign Forge, 2D Procedural Map Forge & AI GM Eval Harness *(Next)*
 
 ---
 
@@ -46,5 +46,12 @@
   - `packages/rules-pf1e/src/overland.test.ts`: axial hex distance, terrain multipliers, mounted vs foot mph, and Survival foraging speed/rations math.
   - `apps/server/src/phase5.integration.test.ts`: visibility-scoped FTS5 recall (GM recalls Marek's `gm_only` bounty writ; Dexter sees 0 results for GM secrets while recalling his own *Pale Signet* whisper; bystander PC sees 0 results for Dexter's whisper), `compact_chapter` archival + snapshot inclusion + FTS5 recall, `travel_to_hex` moving party route + surveying hex + ticking Faction Clock (`2/6 -> 3/6`), and PF1e `8h` + `24h` `rest_party` recovery.
 
-### Handoff for Phase 6
-- Implement **PF1e Adventure Path & Standalone Module PDF Ingestion + Review Studio**: extract structured `ModulePackage` assets (chapters, encounters, rooms, maps, NPCs, stat blocks, handouts, read-aloud blocks) from uploaded PF1e PDFs/text bundles, provide a Review & Edit Studio in `apps/web` before committing approved assets into `campaign.sqlite` via `CommandEngine`!
+## Phase 6 — Adventure import and review
+
+- Added browser-local PDF and text extraction, GM review, bestiary comparisons, map masking and grid alignment. See the [studio guide](MODULES.md) for limitations and format details.
+- Added validated ModulePackage v1 imports, private campaign memory entries, NPC dossiers, room and encounter blueprints, a GM library, and explicit party sharing.
+- Tested with synthetic PDF and text input in Chrome, including selective approval, map activation and handout visibility. Automated tests cover parsing, authorization, replay, undo, redo and restore.
+
+### Handoff for Phase 7
+
+Use the same ModulePackage v1 schema and approval flow for generated campaigns. Extend the map representation for native geometry and add the AI GM evaluation harness.
