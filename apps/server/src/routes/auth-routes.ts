@@ -8,10 +8,14 @@ export function extractBearerToken(req: FastifyRequest): string | null {
     return authHeader.slice('Bearer '.length).trim();
   }
   const q = req.query as Record<string, unknown> | undefined;
-  if (q && typeof q.token === 'string' && q.token.trim().length > 0) {
+  if (req.url.startsWith('/ws/') && q && typeof q.token === 'string' && q.token.trim().length > 0) {
     return q.token.trim();
   }
-  return null;
+  const cookie = req.headers.cookie
+    ?.split(';')
+    .map((c) => c.trim())
+    .find((c) => c.startsWith('vtt_session='));
+  return cookie?.slice('vtt_session='.length) || null;
 }
 
 /**
@@ -27,10 +31,33 @@ export function resolveRequestUser(
   if (token) {
     return auth.getUserByToken(token);
   }
-  if (allowSoloFallback) {
+  if (allowSoloFallback && !req.headers.authorization) {
     return auth.getSoloGmUser();
   }
   return null;
+}
+
+// Only read endpoints opt in to preview. Authorization always uses membership.
+export function campaignAccess(auth: AuthService, allowSoloFallback: boolean) {
+  return (
+    req: FastifyRequest,
+    campaignId: string,
+    preview?: { viewAs?: string; actorId?: string },
+  ) => {
+    const user = resolveRequestUser(req, auth, allowSoloFallback);
+    if (!user) return null;
+    const membership = auth.getViewerContext(campaignId, user.id);
+    if (!membership) return null;
+    const viewer =
+      membership.role === 'gm' && preview?.viewAs === 'player'
+        ? {
+            role: 'player' as const,
+            userId: user.id,
+            actorIds: preview.actorId ? [preview.actorId] : [],
+          }
+        : membership;
+    return { user, viewer, membership };
+  };
 }
 
 const RegisterSchema = z.object({
@@ -48,7 +75,9 @@ export function registerAuthRoutes(
   app: FastifyInstance,
   auth: AuthService,
   allowSoloFallback: boolean,
+  secureCookie: boolean,
 ): void {
+  const cookieFlags = `; Path=/; HttpOnly; SameSite=Strict${secureCookie ? '; Secure' : ''}`;
   app.post('/api/auth/register', async (req, reply) => {
     const parsed = RegisterSchema.safeParse(req.body);
     if (!parsed.success) {
@@ -73,7 +102,16 @@ export function registerAuthRoutes(
     if (!result) {
       return reply.code(401).send({ error: 'Invalid credentials.' });
     }
-    return reply.send(result);
+    return reply
+      .header('Cache-Control', 'no-store')
+      .header('Set-Cookie', `vtt_session=${result.token}${cookieFlags}`)
+      .send(result);
+  });
+
+  app.post('/api/auth/logout', async (req, reply) => {
+    const token = extractBearerToken(req);
+    if (token) auth.logout(token);
+    return reply.header('Set-Cookie', `vtt_session=; Max-Age=0${cookieFlags}`).code(204).send();
   });
 
   app.get('/api/auth/me', async (req, reply) => {

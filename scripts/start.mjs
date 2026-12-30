@@ -1,45 +1,49 @@
-import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fork } from 'node:child_process';
+import { existsSync, mkdirSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { control, root, runDir } from './control.mjs';
 
-const rootDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const pidsDir = resolve(rootDir, '.pids');
-const pidFile = resolve(pidsDir, 'server.pid');
-
-mkdirSync(pidsDir, { recursive: true });
-
-if (existsSync(pidFile)) {
-  const existingPid = Number(readFileSync(pidFile, 'utf8').trim());
-  if (Number.isInteger(existingPid) && existingPid > 0) {
-    try {
-      process.kill(existingPid, 0);
-      console.log(`Server already running (PID ${existingPid}). Run "pnpm stop" first to restart.`);
-      process.exit(0);
-    } catch {
-      // Stale PID file; continue startup.
-    }
+async function start() {
+  const active = await control('status');
+  if (active) return `Stack already running. ${active}`;
+  const apiOnly = process.argv.includes('--api-only') || process.env.VTT_MODE === 'shared';
+  for (const file of [
+    'apps/server/dist/listen.js',
+    'apps/server/dist/runtime.js',
+    ...(apiOnly ? [] : ['apps/web/dist/index.html']),
+  ]) {
+    if (!existsSync(resolve(root, file))) throw new Error('Build missing. Run pnpm build first.');
   }
+  mkdirSync(runDir, { recursive: true, mode: 0o700 });
+  return new Promise((resolveStart, reject) => {
+    const child = fork(resolve(root, 'scripts/managed.mjs'), apiOnly ? ['--api-only'] : [], {
+      cwd: root,
+      detached: true,
+      windowsHide: true,
+      stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
+      env: { ...process.env, VTT_RUN_DIR: runDir, NODE_ENV: process.env.NODE_ENV ?? 'production' },
+    });
+    const timer = setTimeout(() => {
+      child.kill();
+      reject(new Error('Startup timed out.'));
+    }, 20000);
+    child.once('error', reject);
+    child.once('exit', () => {
+      clearTimeout(timer);
+      reject(new Error('Launcher exited before readiness.'));
+    });
+    child.once('message', ({ ready, error }) => {
+      clearTimeout(timer);
+      child.disconnect();
+      child.unref();
+      if (error) reject(new Error(error));
+      else resolveStart(ready);
+    });
+  });
 }
-
-const serverEntry = resolve(rootDir, 'apps/server/dist/index.js');
-if (!existsSync(serverEntry)) {
-  console.error('Server build not found. Run "pnpm build" first.');
-  process.exit(1);
+try {
+  console.log(await start());
+} catch (error) {
+  console.error(error.message);
+  process.exitCode = 1;
 }
-
-const child = spawn(process.execPath, [serverEntry], {
-  cwd: rootDir,
-  detached: true,
-  stdio: 'ignore',
-  env: {
-    ...process.env,
-    NODE_ENV: process.env.NODE_ENV ?? 'production',
-  },
-});
-
-child.unref();
-writeFileSync(pidFile, String(child.pid), 'utf8');
-console.log(
-  `AI GM & 2D VTT server started (PID ${child.pid}) on http://${process.env.HOST ?? '127.0.0.1'}:${process.env.PORT ?? '3001'}`,
-);

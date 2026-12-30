@@ -1,0 +1,41 @@
+name: Release checks
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+
+jobs:
+  release:
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            browser: chrome
+          - os: windows-latest
+            browser: msedge
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: pnpm/action-setup@v4
+      - name: Provision the locked workspace and browser driver
+        shell: pwsh
+        run: |
+          pnpm install --frozen-lockfile
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $driver = Join-Path $env:RUNNER_TEMP 'browser-driver'
+          npm install --prefix $driver --no-audit --no-fund --ignore-scripts playwright-core@1.66.1
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          "PLAYWRIGHT_MODULE=$(Join-Path $driver 'node_modules/playwright-core')" >> $env:GITHUB_ENV
+      - name: Run offline release checks against disposable data
+        env:
+          npm_config_offline: 'true'
+          BROWSER_CHANNEL: ${{ matrix.browser }}
+        run: pnpm check:release
+      - name: Check tracked files
+        run: git diff --exit-code

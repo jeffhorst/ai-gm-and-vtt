@@ -50,8 +50,10 @@ function makeOpId(prefix: string): string {
 }
 
 async function apiJson<T>(url: string, init?: RequestInit): Promise<T> {
+  const deadline = AbortSignal.timeout(url.endsWith('/ai/run-turn') ? 130000 : 30000);
   const res = await fetch(url, {
     ...init,
+    signal: init?.signal ? AbortSignal.any([deadline, init.signal]) : deadline,
     headers: {
       'content-type': 'application/json',
       ...(init?.headers ?? {}),
@@ -73,6 +75,22 @@ export const vttApi = {
     );
   },
 
+  signIn(username: string, password: string) {
+    return apiJson('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ username, password }),
+    });
+  },
+  signOut() {
+    return fetch('/api/auth/logout', { method: 'POST', signal: AbortSignal.timeout(30000) }).then(
+      (res) => {
+        if (!res.ok) throw new Error('Logout failed.');
+      },
+    );
+  },
+  me() {
+    return apiJson<{ user: { id: string; isAdmin: boolean } }>('/api/auth/me');
+  },
   getHealth(): Promise<HealthResponse> {
     return apiJson('/api/health');
   },
@@ -95,7 +113,11 @@ export const vttApi = {
   getCampaignState(
     campaignId: string,
     perspective: PerspectiveOptions = { viewAs: 'gm' },
-  ): Promise<{ state: CampaignState; perspective: { role: 'gm' | 'player' } }> {
+  ): Promise<{
+    state: CampaignState;
+    stream: { generation: string; seq: number };
+    perspective: { role: 'gm' | 'player'; actorIds: string[] };
+  }> {
     const params = new URLSearchParams();
     params.set('viewAs', perspective.viewAs);
     if (perspective.actorId) params.set('actorId', perspective.actorId);
@@ -139,6 +161,7 @@ export const vttApi = {
   importPor(
     campaignId: string,
     body: {
+      opId?: string;
       porBase64: string;
       avatarBase64?: string;
       avatarMimeType?: string;
@@ -171,6 +194,7 @@ export const vttApi = {
   spawnMonster(
     campaignId: string,
     body: {
+      opId?: string;
       compendiumSlug: string;
       sceneId: string;
       x: number;
@@ -181,7 +205,7 @@ export const vttApi = {
   ): Promise<{ actorId: string; tokenId: string; state: CampaignState }> {
     return apiJson(`/api/campaigns/${encodeURIComponent(campaignId)}/spawn-monster`, {
       method: 'POST',
-      body: JSON.stringify({ ...body, opId: makeOpId('spawn') }),
+      body: JSON.stringify({ ...body, opId: body.opId ?? makeOpId('spawn') }),
     });
   },
 
@@ -315,7 +339,9 @@ export const vttApi = {
     campaignId: string,
     approvalId: string,
     decision: 'approve' | 'reject',
-  ): Promise<{ approval: { id: string; status: string } }> {
+  ): Promise<{
+    approval: { id: string; status: string; executionOk?: boolean; executionSummary?: string };
+  }> {
     return apiJson(
       `/api/campaigns/${encodeURIComponent(campaignId)}/ai/approvals/${encodeURIComponent(approvalId)}`,
       {
@@ -400,7 +426,7 @@ export const vttApi = {
 
   travelToHex(
     campaignId: string,
-    body: { targetHexId: string; forage?: boolean; markSurveyed?: boolean },
+    body: { opId?: string; targetHexId: string; forage?: boolean; markSurveyed?: boolean },
   ): Promise<{
     travel: { summary: string; travelHours: number; weather: string; encounterTriggered: boolean };
     event: DomainEvent;
@@ -408,13 +434,14 @@ export const vttApi = {
   }> {
     return apiJson(`/api/campaigns/${encodeURIComponent(campaignId)}/overland/travel`, {
       method: 'POST',
-      body: JSON.stringify(body),
+      body: JSON.stringify({ ...body, opId: body.opId ?? makeOpId('travel') }),
     });
   },
 
   restParty(
     campaignId: string,
     body: {
+      opId?: string;
       hours?: number;
       restoreSpells?: boolean;
       restoreResources?: boolean;
@@ -423,7 +450,7 @@ export const vttApi = {
   ): Promise<{ event: DomainEvent; state: CampaignState }> {
     return apiJson(`/api/campaigns/${encodeURIComponent(campaignId)}/overland/rest`, {
       method: 'POST',
-      body: JSON.stringify(body),
+      body: JSON.stringify({ ...body, opId: body.opId ?? makeOpId('rest') }),
     });
   },
 };

@@ -733,6 +733,7 @@ export function CharacterSheetPanel(props: CharacterSheetPanelProps) {
                   </div>
                   <button
                     type="button"
+                    aria-label={`Roll ${sk.name} ${formatMod(effectiveMod)}`}
                     onClick={() => triggerSkillRoll(sk.name, sk.total)}
                     className="ml-2 shrink-0 rounded bg-slate-800 px-2 py-1 font-mono font-semibold text-sky-300 hover:bg-sky-900/50"
                   >

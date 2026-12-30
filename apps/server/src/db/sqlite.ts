@@ -256,6 +256,14 @@ CREATE TABLE IF NOT EXISTS messages (
   PRIMARY KEY (campaign_id, id)
 );
 
+CREATE TABLE IF NOT EXISTS action_receipts (
+  campaign_id TEXT NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
+  op_id TEXT NOT NULL,
+  request_json TEXT NOT NULL,
+  response_json TEXT NOT NULL,
+  PRIMARY KEY (campaign_id, op_id)
+);
+
 CREATE TABLE IF NOT EXISTS domain_events (
   event_id TEXT PRIMARY KEY NOT NULL,
   campaign_id TEXT NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
@@ -331,30 +339,12 @@ export function openCampaignDb(dbPath: string): CampaignDbHandle {
   const sqlite = new Database(resolvedPath);
   sqlite.pragma('journal_mode = WAL');
   sqlite.pragma('foreign_keys = ON');
-  sqlite.exec(PHASE1_DDL);
-
-  // Additive upgrade safety for any Phase 0 campaign.sqlite file.
-  const campCols = sqlite.prepare('PRAGMA table_info(campaigns)').all() as { name: string }[];
-  const colNames = new Set(campCols.map((c) => c.name));
-  if (!colNames.has('active_scene_id')) {
-    sqlite.exec('ALTER TABLE campaigns ADD COLUMN active_scene_id TEXT;');
+  try {
+    migrate(sqlite);
+  } catch (error) {
+    sqlite.close();
+    throw error;
   }
-  if (!colNames.has('active_combat_id')) {
-    sqlite.exec('ALTER TABLE campaigns ADD COLUMN active_combat_id TEXT;');
-  }
-  if (!colNames.has('cursor_index')) {
-    sqlite.exec('ALTER TABLE campaigns ADD COLUMN cursor_index INTEGER NOT NULL DEFAULT 0;');
-  }
-
-  const now = new Date().toISOString();
-  sqlite
-    .prepare(
-      `INSERT INTO _schema_meta (key, value, updated_at)
-       VALUES ('schema_version', '0.4.0-phase5', ?)
-       ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
-    )
-    .run(now);
-
   const db = drizzle(sqlite, { schema });
 
   return {
@@ -406,4 +396,76 @@ export function inspectPf1eSidecar(sidecarPath: string): Pf1eSidecarStatus {
   } finally {
     sidecar?.close();
   }
+}
+
+const migrations = [
+  (sqlite: Database.Database) => {
+    sqlite.exec(PHASE1_DDL);
+
+    // Additive upgrade safety for any Phase 0 campaign.sqlite file.
+    const campCols = sqlite.prepare('PRAGMA table_info(campaigns)').all() as { name: string }[];
+    const colNames = new Set(campCols.map((c) => c.name));
+    if (!colNames.has('active_scene_id')) {
+      sqlite.exec('ALTER TABLE campaigns ADD COLUMN active_scene_id TEXT;');
+    }
+    if (!colNames.has('active_combat_id')) {
+      sqlite.exec('ALTER TABLE campaigns ADD COLUMN active_combat_id TEXT;');
+    }
+    if (!colNames.has('cursor_index')) {
+      sqlite.exec('ALTER TABLE campaigns ADD COLUMN cursor_index INTEGER NOT NULL DEFAULT 0;');
+    }
+  },
+  (sqlite: Database.Database) => {
+    // This marker is derived data. Rollback also rolls back invalidation.
+    sqlite.exec(`CREATE TABLE memory_index_ready(
+ campaign_id TEXT PRIMARY KEY REFERENCES campaigns(id) ON DELETE CASCADE);
+ CREATE TRIGGER invalidate_memory AFTER INSERT ON domain_events
+ WHEN NEW.type IN ('campaign.undo','campaign.redo','module.import','chapter.compact','journal.upsert',
+ 'quest.upsert','npc.upsert','npc.update_attitude','atlas.upsert_hex','faction.upsert_clock',
+ 'faction.advance_clock','channel.create','message.post')
+ BEGIN DELETE FROM memory_index_ready WHERE campaign_id=NEW.campaign_id; END;`);
+  },
+];
+
+function migrate(sqlite: Database.Database) {
+  sqlite
+    .transaction(() => {
+      sqlite.exec(
+        'CREATE TABLE IF NOT EXISTS _schema_migrations(version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)',
+      );
+      const versions = sqlite
+        .prepare('SELECT version FROM _schema_migrations ORDER BY version')
+        .pluck()
+        .all();
+      if (versions.length > migrations.length || versions.some((v, i) => v !== i + 1))
+        throw new Error('Unsupported or incomplete campaign migration history');
+      for (const [i, apply] of migrations.entries()) {
+        if (i < versions.length) continue;
+        apply(sqlite);
+        const now = new Date().toISOString();
+        sqlite.prepare('INSERT INTO _schema_migrations VALUES (?,?)').run(i + 1, now);
+        sqlite
+          .prepare(`INSERT INTO _schema_meta(key,value,updated_at) VALUES ('schema_version',?,?)
+ ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at`)
+          .run(String(i + 1), now);
+      }
+      // Fail closed on missing critical tables even when a ledger is present.
+      for (const query of [
+        'SELECT id,name,ruleset,revision,created_at,updated_at,cursor_index,active_scene_id,active_combat_id FROM campaigns',
+        'SELECT state_json FROM snapshots',
+        'SELECT response_json FROM action_receipts',
+        'SELECT campaign_id FROM memory_index_ready',
+        'SELECT seq FROM domain_events',
+        'SELECT visibility FROM campaign_memory_fts',
+      ]) {
+        sqlite.prepare(`${query} LIMIT 0`);
+      }
+      if (
+        !sqlite
+          .prepare("SELECT 1 FROM sqlite_master WHERE type='trigger' AND name='invalidate_memory'")
+          .get()
+      )
+        throw new Error('Missing memory invalidation trigger');
+    })
+    .immediate();
 }

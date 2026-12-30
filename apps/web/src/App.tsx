@@ -1,3 +1,4 @@
+import { TABLE_EVENTS, controlsActor } from '@aigm/domain';
 import type {
   AtlasHexSite,
   CampaignState,
@@ -25,10 +26,12 @@ import { CombatTrackerPanel } from './components/CombatTrackerPanel.js';
 import { CompendiumPanel } from './components/CompendiumPanel.js';
 import { MapUploadModal, PhysicalRollModal, PorImportModal } from './components/ImportModals.js';
 import { ModuleStudio } from './components/ModuleStudio.js';
+import { MoveToken } from './components/MoveToken.js';
 import { NpcDirectoryPanel } from './components/NpcDirectoryPanel.js';
 import { PartyGearPanel } from './components/PartyGearPanel.js';
 import { QuestsPanel } from './components/QuestsPanel.js';
 import { type HealthResponse, vttApi } from './lib/api.js';
+import { type LiveSignal, useCampaignStream } from './lib/use-campaign-stream.js';
 import { DEFAULT_VOICE_SETTINGS, type VoiceSettings, VoiceTtsController } from './lib/voice.js';
 import { BattlemapCanvas, type VttToolMode } from './vtt/BattlemapCanvas.js';
 
@@ -59,6 +62,9 @@ const TOOL_ITEMS: ReadonlyArray<{ id: VttToolMode; label: string; gmOnly?: boole
 ];
 
 export function App() {
+  const [signIn, setSignIn] = useState(false);
+  const [userId, setUserId] = useState('');
+  const [assignedIds, setAssignedIds] = useState<string[]>([]);
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [state, setState] = useState<CampaignState | null>(null);
   const [campaignId, setCampaignId] = useState<string | null>(null);
@@ -67,9 +73,22 @@ export function App() {
   const [wsConnected, setWsConnected] = useState(false);
 
   // Navigation & Perspective
-  const [centerView, setCenterView] = useState<CenterView>('map');
-  const [leftTab, setLeftTab] = useState<LeftTab>('character');
-  const [rightTab, setRightTab] = useState<RightTab>('chat');
+  const [pane, setPane] = useState<'Party' | 'Board' | 'Table'>('Board');
+  const [centerView, changeCenter] = useState<CenterView>('map');
+  const [leftTab, changeLeft] = useState<LeftTab>('character');
+  const [rightTab, changeRight] = useState<RightTab>('chat');
+  const setCenterView = useCallback((view: CenterView) => {
+    changeCenter(view);
+    setPane('Board');
+  }, []);
+  function setLeftTab(tab: LeftTab) {
+    changeLeft(tab);
+    setPane('Party');
+  }
+  function setRightTab(tab: RightTab) {
+    changeRight(tab);
+    setPane('Table');
+  }
   const [perspective, setPerspective] = useState<'gm' | 'player'>('gm');
   const [losPeek, setLosPeek] = useState(false);
   const [diceMode, setDiceMode] = useState<'digital' | 'physical'>('digital');
@@ -125,8 +144,13 @@ export function App() {
   const primaryPcActor = useMemo(() => {
     if (!state) return null;
     const all = Object.values(state.actors);
-    return all.find((a) => a.kind === 'pc') ?? all[0] ?? null;
-  }, [state]);
+    return (
+      all.find((a) => assignedIds.includes(a.id)) ??
+      all.find((a) => a.kind === 'pc') ??
+      all[0] ??
+      null
+    );
+  }, [state, assignedIds]);
 
   const perspectiveRef = useRef({ perspective, actorId: primaryPcActor?.id ?? null });
   perspectiveRef.current = { perspective, actorId: primaryPcActor?.id ?? null };
@@ -134,14 +158,21 @@ export function App() {
   const voiceSettingsRef = useRef(voiceSettings);
   voiceSettingsRef.current = voiceSettings;
 
+  const stream = useRef({ seq: 0, generation: '' });
+  const latest = useRef(0);
+  const activeId = useRef<string | null>(null);
   const refreshState = useCallback(
     async (cid: string, nextPerspective?: 'gm' | 'player', explicitActorId?: string | null) => {
+      if (activeId.current !== cid) return;
+      const version = ++latest.current;
       const p = nextPerspective ?? perspectiveRef.current.perspective;
       const aid = explicitActorId !== undefined ? explicitActorId : perspectiveRef.current.actorId;
       const res = await vttApi.getCampaignState(cid, {
         viewAs: p,
         actorId: p === 'player' ? aid : null,
       });
+      if (version !== latest.current || activeId.current !== cid) return;
+      stream.current = res.stream;
       setState(res.state);
       return res.state;
     },
@@ -150,7 +181,8 @@ export function App() {
 
   // Record incoming DomainEvents into unread tab badges, UPDATED pills, and click-to-jump toasts
   const seenEvents = useRef(new Set<string>());
-  const handleDomainEvent = useCallback((event: DomainEvent) => {
+  const handleDomainEvent = useCallback((event: DomainEvent, catchUp = false) => {
+    if (event.campaignId !== activeId.current) return;
     // HTTP receipts and the websocket can deliver the same event in either order.
     const seen = seenEvents.current;
     if (seen.has(event.eventId)) return;
@@ -191,7 +223,12 @@ export function App() {
       ]);
     }
 
-    if (event.type === 'message.posted' && voiceSettingsRef.current.autoSpeakNarration) {
+    if (
+      !catchUp &&
+      event.origin !== 'ai' &&
+      event.type === TABLE_EVENTS.chat &&
+      voiceSettingsRef.current.autoSpeakNarration
+    ) {
       const payload = event.payload as {
         senderName?: string;
         body?: string;
@@ -207,7 +244,6 @@ export function App() {
     }
   }, []);
 
-  const initialRevisionRef = useRef<number>(0);
   const leftScrollRef = useRef<HTMLDivElement | null>(null);
 
   // Scroll left panel to top whenever switching left dock tabs
@@ -222,28 +258,39 @@ export function App() {
     let cancelled = false;
     async function boot() {
       try {
-        const [h, list] = await Promise.all([vttApi.getHealth(), vttApi.listCampaigns()]);
+        const h = await vttApi.getHealth();
         if (cancelled) return;
         setHealth(h);
-
-        let cid = list.campaigns[0]?.id ?? null;
-        let loadedState: CampaignState | null = null;
-        if (!cid) {
-          const seeded = await vttApi.seedDemo();
-          cid = seeded.campaignId;
-          loadedState = seeded.state;
-          setIsGm(true);
-        } else {
-          const res = await vttApi.getCampaignState(cid, { viewAs: 'gm' });
-          loadedState = res.state;
-          setIsGm(res.perspective.role === 'gm');
+        const account = await vttApi.me().catch(() => null);
+        if (cancelled) return;
+        if (!account) {
+          setSignIn(true);
+          return;
         }
-
-        if (cancelled || !cid || !loadedState) return;
-        initialRevisionRef.current = loadedState.campaign.revision;
+        const list = await vttApi.listCampaigns();
+        if (cancelled) return;
+        let cid = list.campaigns[0]?.id ?? null;
+        if (!cid) {
+          if (!account.user.isAdmin)
+            throw new Error(
+              `No assigned campaign. Ask the GM to add your user ID ${account.user.id} and reload.`,
+            );
+          cid = (await vttApi.seedDemo()).campaignId;
+        }
+        const res = await vttApi.getCampaignState(cid, { viewAs: 'gm' });
+        if (cancelled) return;
+        const loadedState = res.state;
+        setUserId(account.user.id);
+        setAssignedIds(res.perspective.actorIds);
+        setIsGm(res.perspective.role === 'gm');
+        setPerspective(res.perspective.role);
+        activeId.current = cid;
+        stream.current = res.stream;
         setCampaignId(cid);
         setState(loadedState);
-        const pc = Object.values(loadedState.actors).find((a) => a.kind === 'pc');
+        const pc =
+          Object.values(loadedState.actors).find((a) => res.perspective.actorIds.includes(a.id)) ??
+          Object.values(loadedState.actors).find((a) => a.kind === 'pc');
         if (pc) setSelectedActorId(pc.id);
         const firstChan = Object.values(loadedState.channels)[0];
         if (firstChan) setActiveChannelId(firstChan.id);
@@ -261,68 +308,41 @@ export function App() {
     };
   }, []);
 
-  // Live WebSocket subscription for real-time authoritative sync (only stream new events since initial load)
-  useEffect(() => {
-    if (!campaignId) return;
-    const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const sinceSeq = initialRevisionRef.current;
-    const wsUrl = `${proto}//${window.location.host}/ws/campaigns/${encodeURIComponent(campaignId)}?sinceSeq=${sinceSeq}`;
-    const ws = new WebSocket(wsUrl);
-    let refreshTimer: number | null = null;
-
-    ws.onopen = () => setWsConnected(true);
-    ws.onclose = () => setWsConnected(false);
-    ws.onmessage = (ev) => {
-      try {
-        const msg = JSON.parse(String(ev.data)) as {
-          type?: string;
-          event?: DomainEvent;
-          signal?: {
-            kind: string;
-            x?: number;
-            y?: number;
-            speaker?: string;
-            text?: string;
-            profileId?: string;
-            request?: PendingRollRequest;
-          };
-        };
-        if (msg.type === 'domain.event' && msg.event) {
-          handleDomainEvent(msg.event);
-          if (refreshTimer !== null) window.clearTimeout(refreshTimer);
-          refreshTimer = window.setTimeout(() => {
-            refreshTimer = null;
-            void refreshState(campaignId);
-          }, 120);
-        } else if (msg.type === 'ws.signal' && msg.signal) {
-          const sig = msg.signal;
-          if (
-            (sig.kind === 'camera_focus' || sig.kind === 'square_ping') &&
-            typeof sig.x === 'number' &&
-            typeof sig.y === 'number'
-          ) {
-            setCenterView('map');
-            setFocusTarget({ x: sig.x, y: sig.y, seq: Date.now() });
-          } else if (sig.kind === 'tts_speak' && sig.text) {
-            ttsRef.current?.enqueue({
-              speaker: sig.speaker ?? 'GM Narrator',
-              text: sig.text,
-              profileId: sig.profileId ?? 'gm-narrator',
-            });
-          } else if (sig.kind === 'roll_request' && sig.request) {
-            setPendingPhysicalRoll(sig.request);
-          }
-        }
-      } catch {
-        // ignore malformed frames
+  // Reconnect from a consistent snapshot. The history revision can decrease
+  // after undo, so the socket cursor must always come from the server.
+  const previewActor = perspective === 'player' ? primaryPcActor?.id : null;
+  const onSignal = useCallback(
+    (sig: LiveSignal) => {
+      if (
+        (sig.kind === 'camera_focus' || sig.kind === 'square_ping') &&
+        typeof sig.x === 'number' &&
+        typeof sig.y === 'number'
+      ) {
+        setCenterView('map');
+        setFocusTarget({ x: sig.x, y: sig.y, seq: Date.now() });
+      } else if (sig.kind === 'tts_speak' && sig.text) {
+        ttsRef.current?.enqueue({
+          speaker: sig.speaker ?? 'GM Narrator',
+          text: sig.text,
+          profileId: sig.profileId ?? 'gm-narrator',
+        });
+      } else if (sig.kind === 'roll_request' && sig.request) {
+        setPendingPhysicalRoll(sig.request);
       }
-    };
-
-    return () => {
-      if (refreshTimer !== null) window.clearTimeout(refreshTimer);
-      ws.close();
-    };
-  }, [campaignId, handleDomainEvent, refreshState]);
+    },
+    [setCenterView],
+  );
+  useCampaignStream({
+    campaignId,
+    stream,
+    previewActor,
+    perspective,
+    refreshState,
+    handleDomainEvent,
+    onSignal,
+    setWsConnected,
+    setErrorBanner,
+  });
 
   // Auto-expire toasts after 9 seconds
   useEffect(() => {
@@ -336,21 +356,34 @@ export function App() {
 
   const dispatchCmd = useCallback(
     async (type: string, payload: Record<string, unknown>, opPrefix = 'ui') => {
-      if (!campaignId) return;
+      if (!campaignId) return false;
       setErrorBanner(null);
       try {
         const res = await vttApi.dispatchCommand(campaignId, type, payload, opPrefix);
-        if (res.event) handleDomainEvent(res.event);
+        if (res.event && !(isGm && perspectiveRef.current.perspective === 'player'))
+          handleDomainEvent(res.event);
         await refreshState(campaignId);
+        return true;
       } catch (err) {
         setErrorBanner(err instanceof Error ? err.message : 'Command failed');
+        return false;
       }
     },
-    [campaignId, handleDomainEvent, refreshState],
+    [campaignId, handleDomainEvent, refreshState, isGm],
   );
 
   const togglePerspective = async (next: 'gm' | 'player') => {
+    if (!isGm) return;
     setPerspective(next);
+    if (next === 'player') {
+      setRightTab('chat');
+      setChatDraft('');
+      setStudioOpen(false);
+    }
+    ttsRef.current?.stopAll();
+    setRecentEvents([]);
+    setToasts([]);
+    setPendingPhysicalRoll(null);
     if (next === 'player' && ['wall', 'door', 'secret-door', 'light'].includes(tool)) {
       setTool('select');
     }
@@ -458,7 +491,7 @@ export function App() {
 
   // Map interaction callbacks
   const handleMoveToken = (tokenId: string, x: number, y: number) => {
-    void dispatchCmd('token.move', { tokenId, x, y }, 'move');
+    return dispatchCmd('token.move', { tokenId, x, y }, 'move');
   };
 
   const handleToggleDoor = (wall: WallSegment) => {
@@ -658,8 +691,12 @@ export function App() {
     setErrorBanner(null);
     try {
       const seeded = await vttApi.seedDemo();
+      const snapshot = await vttApi.getCampaignState(seeded.campaignId);
+      latest.current++;
+      activeId.current = seeded.campaignId;
+      stream.current = snapshot.stream;
       setCampaignId(seeded.campaignId);
-      setState(seeded.state);
+      setState(snapshot.state);
       setSelectedActorId(seeded.dexterActorId);
       setPerspective('gm');
     } catch (err) {
@@ -729,6 +766,43 @@ export function App() {
       </span>
     ) : null;
 
+  if (signIn)
+    return (
+      <form
+        className="mx-auto mt-24 grid max-w-sm gap-4 rounded-xl bg-slate-900 p-6 text-white"
+        onSubmit={async (event) => {
+          event.preventDefault();
+          const data = new FormData(event.currentTarget);
+          try {
+            await vttApi.signIn(String(data.get('username')), String(data.get('password')));
+            window.location.reload();
+          } catch {
+            setErrorBanner('Sign in failed. Check the username and password.');
+          }
+        }}
+      >
+        <h1 className="text-lg font-bold">Sign in to the tabletop</h1>
+        <input
+          className="rounded bg-slate-800 p-2"
+          aria-label="Username"
+          name="username"
+          autoComplete="username"
+          required
+        />
+        <input
+          className="rounded bg-slate-800 p-2"
+          aria-label="Password"
+          type="password"
+          name="password"
+          autoComplete="current-password"
+          required
+        />
+        {errorBanner && <p role="alert">{errorBanner}</p>}
+        <button className="rounded bg-amber-300 p-2 text-slate-950" type="submit">
+          Sign in
+        </button>
+      </form>
+    );
   if (loading && !state) {
     return (
       <div className="flex h-screen items-center justify-center bg-slate-950 text-sm text-amber-300">
@@ -739,8 +813,11 @@ export function App() {
 
   return (
     <div className="flex h-screen w-screen flex-col overflow-hidden bg-slate-950 text-slate-100">
+      <div className="sr-only" aria-live="polite" aria-atomic="true">
+        {toasts.at(-1)?.summary}
+      </div>
       {/* TOP BAR */}
-      <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-800 bg-slate-900/95 px-3 py-1.5 text-xs">
+      <header className="app-header flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-800 bg-slate-900/95 px-3 py-1.5 text-xs">
         <div className="flex items-center gap-2.5">
           <span className="font-bold tracking-tight text-amber-300">AI GM & 2D VTT</span>
           <span className="hidden text-slate-500 sm:inline">|</span>
@@ -748,6 +825,7 @@ export function App() {
             {state?.campaign.name ?? 'No Campaign'}
           </span>
           <span
+            aria-live="polite"
             className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
               wsConnected
                 ? 'bg-emerald-950/80 text-emerald-300 ring-1 ring-emerald-500/40'
@@ -797,10 +875,24 @@ export function App() {
 
         {/* Right Controls: Perspective, Dice Mode, Undo/Redo, Imports */}
         <div className="flex flex-wrap items-center gap-1.5">
+          {health?.playMode === 'shared' && (
+            <button
+              type="button"
+              onClick={() =>
+                void vttApi
+                  .signOut()
+                  .then(() => window.location.reload())
+                  .catch(() => setErrorBanner('Unable to sign out.'))
+              }
+            >
+              Sign out
+            </button>
+          )}
           {/* GM vs Player Perspective Toggle */}
           <div className="flex rounded-md border border-slate-700 bg-slate-950 p-0.5 text-[11px]">
             <button
               type="button"
+              disabled={!isGm}
               onClick={() => void togglePerspective('gm')}
               className={`rounded px-2 py-0.5 font-medium ${
                 perspective === 'gm'
@@ -909,7 +1001,7 @@ export function App() {
 
       {errorBanner && (
         <div className="flex items-center justify-between border-b border-rose-500/40 bg-rose-950/70 px-3 py-1 text-xs text-rose-100">
-          <span>{errorBanner}</span>
+          <span role="alert">{errorBanner}</span>
           <button
             type="button"
             onClick={() => setErrorBanner(null)}
@@ -921,9 +1013,28 @@ export function App() {
       )}
 
       {/* MAIN 3-COLUMN DOCKED WORKSPACE */}
-      <div className="flex min-h-0 flex-1 overflow-hidden">
+      <nav
+        aria-label="Workspace"
+        className="pane-switch hidden shrink-0 justify-center gap-1 border-b border-slate-700 bg-slate-900 p-1 text-xs"
+      >
+        {(['Party', 'Board', 'Table'] as const).map((name) => (
+          <button
+            type="button"
+            key={name}
+            aria-pressed={pane === name}
+            className="rounded px-4 py-1.5 font-semibold aria-pressed:bg-amber-300 aria-pressed:text-slate-950"
+            onClick={() => setPane(name)}
+          >
+            {name}
+          </button>
+        ))}
+      </nav>
+      <div data-pane={pane} className="workspace flex min-h-0 flex-1 overflow-hidden">
         {/* LEFT DOCKED PANEL */}
-        <aside className="flex w-80 shrink-0 flex-col border-r border-slate-800 bg-slate-900/75 xl:w-96">
+        <aside
+          aria-label="Party tools"
+          className="party-tools flex w-80 shrink-0 flex-col border-r border-slate-800 bg-slate-900/75 xl:w-96"
+        >
           <nav className="grid grid-cols-6 border-b border-slate-800 bg-slate-950/70 text-[10px]">
             {(
               [
@@ -1174,7 +1285,10 @@ export function App() {
         </aside>
 
         {/* CENTER VIEWPORT: Scene Presence Bar + Map Tools + PixiJS 2D Battlemap / Overland Hex Atlas */}
-        <main className="relative flex min-w-0 flex-1 flex-col overflow-hidden bg-slate-950">
+        <main
+          aria-label="Game board"
+          className="relative flex min-w-0 flex-1 flex-col overflow-hidden bg-slate-950"
+        >
           {/* Scene Presence Bar */}
           <div className="flex shrink-0 flex-wrap items-center justify-between gap-1.5 border-b border-slate-800 bg-slate-900/60 px-2.5 py-1 text-[10px]">
             <div className="flex flex-wrap items-center gap-1">
@@ -1187,6 +1301,9 @@ export function App() {
                 return (
                   <button
                     key={tok.id}
+                    aria-describedby={`token-status-${tok.id}`}
+                    aria-label={`Select ${tok.label}`}
+                    aria-pressed={isSelected}
                     type="button"
                     onClick={() => {
                       setSelectedTokenId(tok.id);
@@ -1203,6 +1320,10 @@ export function App() {
                     }`}
                   >
                     <span className="font-medium">{tok.label}</span>
+                    <span className="sr-only" id={`token-status-${tok.id}`}>
+                      {actor ? `${actor.hpCurrent} of ${actor.hpMax} hit points` : ''}
+                      {tok.visibility === 'gm_only' ? ', hidden' : ''}
+                    </span>
                     {actor && (
                       <span className="font-mono text-[9px] text-slate-400">
                         {actor.hpCurrent}/{actor.hpMax}
@@ -1216,6 +1337,27 @@ export function App() {
               })}
             </div>
 
+            {selectedToken &&
+              state &&
+              activeScene &&
+              centerView === 'map' &&
+              (perspective === 'gm' ||
+                controlsActor(
+                  state,
+                  {
+                    userId,
+                    role: 'player',
+                    actorIds: isGm && primaryPcActor ? [primaryPcActor.id] : assignedIds,
+                  },
+                  selectedToken.actorId,
+                )) && (
+                <MoveToken
+                  key={selectedToken.id}
+                  token={selectedToken}
+                  grid={activeScene.grid}
+                  onMove={handleMoveToken}
+                />
+              )}
             {relicChannel && (
               <button
                 type="button"
@@ -1422,7 +1564,10 @@ export function App() {
         </main>
 
         {/* RIGHT DOCKED PANEL: Chat & Voice + Combat Tracker + AI GM */}
-        <aside className="flex w-80 shrink-0 flex-col border-l border-slate-800 bg-slate-900/75 xl:w-96">
+        <aside
+          aria-label="Table tools"
+          className="table-tools flex w-80 shrink-0 flex-col border-l border-slate-800 bg-slate-900/75 xl:w-96"
+        >
           <nav className="grid grid-cols-3 border-b border-slate-800 bg-slate-950/70 text-[11px]">
             <button
               type="button"
@@ -1455,6 +1600,7 @@ export function App() {
             </button>
             <button
               type="button"
+              disabled={!isGm || perspective !== 'gm'}
               onClick={() => setRightTab('ai')}
               className={`flex items-center justify-center border-b-2 py-2 font-medium transition ${
                 rightTab === 'ai'
@@ -1532,7 +1678,7 @@ export function App() {
               />
             )}
 
-            {rightTab === 'ai' && campaignId && state && (
+            {rightTab === 'ai' && isGm && perspective === 'gm' && campaignId && state && (
               <AiGmPanel
                 campaignId={campaignId}
                 revision={state.campaign.revision}
@@ -1561,13 +1707,13 @@ export function App() {
               },
               'module',
             );
-            setState(result.state);
+            await refreshState(state.campaign.id);
             if (result.event) handleDomainEvent(result.event);
           }}
           publish={async (asset) => {
             const cid = state.campaign.id;
             if (asset.geometry) {
-              const result = await vttApi.dispatchCommand(cid, 'scene.upsert', {
+              await vttApi.dispatchCommand(cid, 'scene.upsert', {
                 activate: true,
                 placeParty: true,
                 scene: {
@@ -1579,7 +1725,7 @@ export function App() {
                   fogEnabled: true,
                 },
               });
-              setState(result.state);
+              await refreshState(cid);
               setCenterView('map');
             } else if (asset.map) {
               if (!activeScene) throw new Error('Select a scene first.');
@@ -1591,7 +1737,7 @@ export function App() {
                 widthPx: width,
                 heightPx: height,
               });
-              const result = await vttApi.dispatchCommand(cid, 'scene.upsert', {
+              await vttApi.dispatchCommand(cid, 'scene.upsert', {
                 scene: {
                   ...activeScene,
                   mapAssetId: uploaded.assetId,
@@ -1601,9 +1747,9 @@ export function App() {
                 },
                 activate: true,
               });
-              setState(result.state);
+              await refreshState(cid);
             } else {
-              const result = await vttApi.dispatchCommand(cid, 'journal.upsert', {
+              await vttApi.dispatchCommand(cid, 'journal.upsert', {
                 entry: {
                   id: `shared-${crypto.randomUUID()}`,
                   campaignId: cid,
@@ -1615,7 +1761,7 @@ export function App() {
                   updatedAt: new Date().toISOString(),
                 },
               });
-              setState(result.state);
+              await refreshState(cid);
             }
           }}
         />

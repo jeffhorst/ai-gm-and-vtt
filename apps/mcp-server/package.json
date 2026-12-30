@@ -14,7 +14,6 @@
   },
   "dependencies": {
     "@aigm/ai-gm": "workspace:*",
-    "@aigm/domain": "workspace:*",
     "@modelcontextprotocol/sdk": "^1.11.4"
   },
   "devDependencies": {

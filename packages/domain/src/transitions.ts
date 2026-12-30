@@ -35,6 +35,7 @@ import {
   WallSegmentSchema,
 } from './scene.js';
 import type { CampaignState } from './state.js';
+import { canViewerSee, controlsActor, intersectScope } from './visibility.js';
 
 export const CommandPayloadSchemas = {
   'module.import': ModuleImportSchema,
@@ -255,6 +256,12 @@ const PLAYER_ALLOWED_COMMANDS = new Set<string>([
   'rules.record_roll',
 ]);
 
+export const TABLE_EVENTS = {
+  chat: 'message.post',
+  move: 'token.move',
+  roll: 'rules.record_roll',
+} as const satisfies Record<string, SupportedCommandType>;
+
 export function assertCommandAuthorized(state: CampaignState, command: CommandEnvelope): void {
   if (command.issuedBy.role === 'gm') return;
 
@@ -267,19 +274,37 @@ export function assertCommandAuthorized(state: CampaignState, command: CommandEn
     throw new Error('Forbidden: player context has no assigned actorId.');
   }
 
+  const viewer = { ...command.issuedBy, actorIds: command.issuedBy.actorIds ?? [ownedActorId] };
+  const controls = (id: unknown) => typeof id === 'string' && controlsActor(state, viewer, id);
+  const { actorId, targetActorId, targetOwnerActorId, targetContainerId, dropId, senderActorId } =
+    command.payload;
+  if (
+    ['actor.spend_resource', 'actor.consume_spell_slot', 'rules.record_roll'].includes(
+      command.type,
+    ) &&
+    !controls(actorId)
+  ) {
+    throw new Error('Forbidden: assigned actor required.');
+  }
+  if (
+    [targetActorId, targetOwnerActorId, senderActorId].some((id) => id != null && !controls(id))
+  ) {
+    throw new Error('Forbidden: actor not controlled.');
+  }
+  if (typeof targetContainerId === 'string') {
+    const container = state.containers[targetContainerId];
+    if (!container || container.ownerActorId !== targetOwnerActorId)
+      throw new Error('Forbidden: container owner mismatch.');
+  }
+  if (typeof dropId === 'string') {
+    const drop = state.lootDrops[dropId];
+    if (!drop || !canViewerSee(drop.visibility, viewer)) throw new Error('Forbidden: hidden loot.');
+  }
   if (command.type === 'token.move') {
     const tokenId = String(command.payload.tokenId ?? '');
     const token = state.tokens[tokenId];
-    if (!token || (!token.playerControl && token.actorId !== ownedActorId)) {
+    if (!token || !canViewerSee(token.visibility, viewer) || !controls(token.actorId)) {
       throw new Error('Forbidden: player does not control this token.');
-    }
-  }
-
-  if (command.type === 'actor.spend_resource') {
-    const actorId = String(command.payload.actorId ?? '');
-    const actor = state.actors[actorId];
-    if (!actor || (actor.id !== ownedActorId && actor.ownerActorId !== ownedActorId)) {
-      throw new Error('Forbidden: player cannot spend resources for another actor.');
     }
   }
 
@@ -292,10 +317,8 @@ export function assertCommandAuthorized(state: CampaignState, command: CommandEn
     const itemId = String(command.payload.itemId ?? '');
     const item = state.items[itemId];
     if (!item) return; // let transition throw not found
-    const owner = item.ownerActorId ? state.actors[item.ownerActorId] : null;
     const isPartyStash = item.ownerActorId === null;
-    const isOwnedOrMinion =
-      item.ownerActorId === ownedActorId || owner?.ownerActorId === ownedActorId;
+    const isOwnedOrMinion = controls(item.ownerActorId);
     if (!isPartyStash && !isOwnedOrMinion) {
       throw new Error('Forbidden: player cannot modify another character item.');
     }
@@ -308,7 +331,7 @@ export function assertCommandAuthorized(state: CampaignState, command: CommandEn
     if (channel.visibility === 'gm_only') {
       throw new Error('Forbidden: player cannot post to gm_only channel.');
     }
-    if (channel.visibility.startsWith('actor:') && channel.visibility !== `actor:${ownedActorId}`) {
+    if (channel.visibility.startsWith('actor:') && !canViewerSee(channel.visibility, viewer)) {
       throw new Error('Forbidden: player cannot post to another actor private channel.');
     }
   }
@@ -898,6 +921,7 @@ export function applyCommandToState(params: {
       ].parse(command.payload);
       const drop = nextState.lootDrops[dropId];
       if (!drop) throw new Error(`Loot drop not found: ${dropId}`);
+      visibility = drop.visibility;
       const itemIdx = drop.items.findIndex((i) => i.id === itemId);
       if (itemIdx < 0) throw new Error(`Loot item not found: ${itemId}`);
       const [claimed] = drop.items.splice(itemIdx, 1);
@@ -932,6 +956,7 @@ export function applyCommandToState(params: {
       );
       const drop = nextState.lootDrops[dropId];
       if (!drop) throw new Error(`Loot drop not found: ${dropId}`);
+      visibility = drop.visibility;
       const take = amount ?? { ...drop.currency };
       for (const coin of ['pp', 'gp', 'sp', 'cp'] as const) {
         if (take[coin] > drop.currency[coin]) {
@@ -996,7 +1021,7 @@ export function applyCommandToState(params: {
           occurredAt: nowIso,
         });
       }
-      visibility = entryVis === 'gm_only' ? 'gm_only' : npc.visibility;
+      visibility = intersectScope(npc.visibility, entryVis);
       uiAttention = {
         domains: ['npcs'],
         entityId: npc.id,
@@ -1160,7 +1185,7 @@ export function applyCommandToState(params: {
       } = CommandPayloadSchemas['message.post'].parse(command.payload);
       const channel = nextState.channels[channelId];
       if (!channel) throw new Error(`Channel not found: ${channelId}`);
-      const effectiveVis = msgVis ?? channel.visibility;
+      const effectiveVis = intersectScope(channel.visibility, msgVis ?? 'party');
       nextState.messages[messageId] = {
         id: messageId,
         campaignId: nextState.campaign.id,
@@ -1228,7 +1253,10 @@ export function applyCommandToState(params: {
 
     case 'rules.record_roll': {
       const rollData = CommandPayloadSchemas['rules.record_roll'].parse(command.payload);
-      visibility = rollData.visibility;
+      visibility = intersectScope(
+        rollData.visibility,
+        rollData.actorId ? (nextState.actors[rollData.actorId]?.visibility ?? 'gm_only') : 'party',
+      );
       uiAttention = {
         domains: ['combat', 'chronicle'],
         entityId: rollData.actorId ?? undefined,

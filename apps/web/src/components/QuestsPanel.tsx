@@ -1,5 +1,6 @@
 import type { AtlasHexSite, NpcDossier, Quest, QuestStatus } from '@aigm/domain';
 import { useState } from 'react';
+import { attentionClasses } from './panel-styles.js';
 
 interface QuestsPanelProps {
   readonly quests: readonly Quest[];
@@ -75,13 +76,7 @@ export function QuestsPanel(props: QuestsPanelProps) {
           <div
             key={quest.id}
             onMouseEnter={() => isUpdated && onAcknowledge(quest.id)}
-            className={`rounded-lg border p-2.5 transition ${
-              isHighlighted
-                ? 'border-amber-400 bg-amber-950/25 shadow-md'
-                : isUpdated
-                  ? 'border-sky-500/60 bg-slate-900/90'
-                  : 'border-slate-800 bg-slate-900/60'
-            }`}
+            className={`rounded-lg border p-2.5 transition ${attentionClasses(isHighlighted, isUpdated)}`}
           >
             <div className="flex items-start justify-between gap-2">
               <div className="font-semibold text-slate-100">

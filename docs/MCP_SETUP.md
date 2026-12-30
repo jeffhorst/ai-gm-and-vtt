@@ -7,15 +7,19 @@ This guide connects **Google Antigravity** or **OpenAI Codex** directly to your 
 ## 1. Start the Local 2D VTT Stack
 
 ```bash
-pnpm install
+pnpm install --frozen-lockfile
 pnpm build
 pnpm seed:demo       # optional: seeds Dexter's Roadside Ambush demo campaign
-pnpm start           # starts backend (:3001) + docked 2D VTT browser (:5173)
+pnpm start           # solo API on 3001 and compiled browser UI on 5173
 ```
 
-Open **`http://localhost:5173`** in your browser so you can watch live 2D token moves, camera pans, pings, Quest/NPC/Gear badges, and voiced TTS narration in real time.
+For custom ports, set `PORT` and `WEB_PORT` before starting the stack. Set the MCP bridge's `VTT_SERVER_URL` to match the API address. Pass the same top-level `opId` when retrying an autonomous mechanics, spawn or travel tool call.
+
+Open **`http://127.0.0.1:5173`** in your browser so you can watch live 2D token moves, camera pans, pings, Quest/NPC/Gear badges, and voiced TTS narration in real time.
 
 ---
+
+See [operating and recovery instructions](SAFETY.md) for shared-mode credentials and backups. The bridge selects a campaign automatically only when exactly one campaign is accessible. Otherwise pass `campaignId` or pin `VTT_CAMPAIGN_ID`.
 
 ## 2. Option A — Stdio MCP Transport (Recommended for Local Play)
 
@@ -49,6 +53,8 @@ VTT_SERVER_URL = "http://127.0.0.1:3001"
 ---
 
 ## 3. Option B — Streamable HTTP Transport
+
+The optional HTTP bridge accepts native clients on loopback only. Browser origins are rejected. When forwarding an upstream `VTT_AUTH_TOKEN`, configure a separate `MCP_ACCESS_TOKEN` and send it as a bearer header from the MCP client. Keep both values private.
 
 Start the MCP HTTP bridge in a terminal:
 

@@ -1,6 +1,7 @@
 import type { NpcAttitude, NpcDossier, Token } from '@aigm/domain';
 import { useMemo, useState } from 'react';
 import { DEFAULT_VOICE_PROFILES } from '../lib/voice.js';
+import { attentionClasses } from './panel-styles.js';
 
 interface NpcDirectoryPanelProps {
   readonly npcs: readonly NpcDossier[];
@@ -117,13 +118,7 @@ export function NpcDirectoryPanel(props: NpcDirectoryPanelProps) {
           <div
             key={npc.id}
             onMouseEnter={() => isUpdated && onAcknowledge(npc.id)}
-            className={`flex flex-col gap-2 rounded-lg border p-2.5 transition ${
-              isHighlighted
-                ? 'border-amber-400 bg-amber-950/25 shadow-md'
-                : isUpdated
-                  ? 'border-sky-500/60 bg-slate-900/90'
-                  : 'border-slate-800 bg-slate-900/60'
-            }`}
+            className={`flex flex-col gap-2 rounded-lg border p-2.5 transition ${attentionClasses(isHighlighted, isUpdated)}`}
           >
             <div className="flex items-start justify-between gap-2">
               <div className="min-w-0">

@@ -245,6 +245,17 @@ describe('Phase 4 AI GM Integration: Perception, Tools, Leak Guard, Signals, Inb
 
     // Approve the paused tool -> HP updates now!
     const approvalId = turn.pendingApprovalIds[0] ?? '';
+    for (const payload of [{}, { decision: 'unknown' }]) {
+      const invalid = await srv.app.inject({
+        method: 'POST',
+        url: `/api/campaigns/${campaignId}/ai/approvals/${approvalId}`,
+        payload,
+      });
+      expect(invalid.statusCode).toBe(400);
+      expect(
+        srv.aiService.getCampaignState(campaignId).actors['actor-goblin-raider']?.hpCurrent,
+      ).toBe(goblinHpBefore);
+    }
     const approveRes = await srv.app.inject({
       method: 'POST',
       url: `/api/campaigns/${campaignId}/ai/approvals/${approvalId}`,

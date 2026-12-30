@@ -168,6 +168,7 @@ export function resolveAttack(params: {
   attackName: string;
   acKind?: 'normal' | 'touch' | 'flatFooted';
   damageReduction?: number;
+  abilityTouch?: boolean;
   attackerBuffs?: readonly ActiveBuffInput[];
   targetBuffs?: readonly ActiveBuffInput[];
   extraAttackModifiers?: readonly TypedModifierInput[];
@@ -185,9 +186,14 @@ export function resolveAttack(params: {
     rng = Math.random,
   } = params;
 
-  const entry =
-    attacker.attacks.find((a) => a.name.toLowerCase() === attackName.toLowerCase()) ??
-    attacker.attacks[0];
+  const entry = attacker.attacks.find(
+    (a) => a.name.toLowerCase() === attackName.trim().toLowerCase(),
+  );
+  if (!entry && !params.abilityTouch && attackName !== 'Generic attack') {
+    throw new Error(
+      `Unknown attack. Choose one of: ${[...attacker.attacks.map((a) => a.name), 'Generic attack'].join(', ')}`,
+    );
+  }
   const baseBonus = entry
     ? Number.parseInt(entry.attackBonus.split('/')[0] ?? '0', 10) || 0
     : attacker.bab;
@@ -448,6 +454,7 @@ export function resolveGraveTouch(params: {
     attacker: caster,
     target,
     attackName: 'Grave Touch',
+    abilityTouch: true,
     acKind: 'touch',
     rng,
   });

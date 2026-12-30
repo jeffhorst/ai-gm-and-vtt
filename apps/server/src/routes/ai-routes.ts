@@ -12,9 +12,10 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import type { VttAiService } from '../ai/vtt-ai-service.js';
 import type { AuthService } from '../auth/auth-service.js';
-import { resolveRequestUser } from './auth-routes.js';
+import { campaignAccess } from './auth-routes.js';
 
 const ExecuteToolBodySchema = z.object({
+  opId: z.string().min(1).max(128).optional(),
   args: z.record(z.unknown()).default({}),
   autonomyMode: GmAutonomyModeSchema.default('autonomous'),
 });
@@ -62,12 +63,7 @@ export function registerAiRoutes(params: {
 }): void {
   const { app, auth, aiService, allowSoloFallback } = params;
 
-  function requireGm(req: Parameters<typeof resolveRequestUser>[0], campaignId: string): boolean {
-    const user = resolveRequestUser(req, auth, allowSoloFallback);
-    if (!user) return false;
-    const viewer = auth.getViewerContext(campaignId, user.id);
-    return viewer?.role === 'gm';
-  }
+  const access = campaignAccess(auth, allowSoloFallback);
 
   app.get('/api/ai/tools', async () => ({
     count: AI_GM_TOOL_CATALOG.length,
@@ -78,7 +74,7 @@ export function registerAiRoutes(params: {
   app.get<{ Params: { campaignId: string }; Querystring: { includeGmSecrets?: string } }>(
     '/api/campaigns/:campaignId/ai/snapshot',
     async (req, reply) => {
-      if (!requireGm(req, req.params.campaignId)) {
+      if (access(req, req.params.campaignId)?.membership.role !== 'gm') {
         return reply.code(403).send({ error: 'GM role required.' });
       }
       const state = aiService.getCampaignState(req.params.campaignId);
@@ -95,13 +91,15 @@ export function registerAiRoutes(params: {
   app.post<{ Params: { campaignId: string; toolName: string } }>(
     '/api/campaigns/:campaignId/ai/tools/:toolName',
     async (req, reply) => {
-      if (!requireGm(req, req.params.campaignId)) {
+      const caller = access(req, req.params.campaignId);
+      if (caller?.membership.role !== 'gm') {
         return reply.code(403).send({ error: 'GM role required.' });
       }
       const parsed = ExecuteToolBodySchema.safeParse(req.body ?? {});
       if (!parsed.success) return reply.code(400).send({ error: parsed.error.flatten() });
 
       const result = aiService.executeTool({
+        operation: parsed.data.opId ? { userId: caller.user.id, id: parsed.data.opId } : undefined,
         campaignId: req.params.campaignId,
         toolName: req.params.toolName,
         args: parsed.data.args,
@@ -114,7 +112,7 @@ export function registerAiRoutes(params: {
   app.get<{ Params: { campaignId: string } }>(
     '/api/campaigns/:campaignId/ai/inbox',
     async (req, reply) => {
-      if (!requireGm(req, req.params.campaignId)) {
+      if (access(req, req.params.campaignId)?.membership.role !== 'gm') {
         return reply.code(403).send({ error: 'GM role required.' });
       }
       return reply.send({
@@ -126,11 +124,18 @@ export function registerAiRoutes(params: {
   app.post<{ Params: { campaignId: string } }>(
     '/api/campaigns/:campaignId/ai/inbox',
     async (req, reply) => {
-      const user = resolveRequestUser(req, auth, allowSoloFallback);
-      if (!user) return reply.code(401).send({ error: 'Unauthorized.' });
+      const viewer = access(req, req.params.campaignId)?.viewer;
+      if (!viewer) return reply.code(403).send({ error: 'Campaign membership required.' });
       const parsed = EnqueueInboxBodySchema.safeParse(req.body);
       if (!parsed.success) return reply.code(400).send({ error: parsed.error.flatten() });
 
+      if (
+        viewer.role === 'player' &&
+        parsed.data.actorId &&
+        !viewer.actorIds.includes(parsed.data.actorId)
+      ) {
+        return reply.code(403).send({ error: 'Assigned actor required.' });
+      }
       const item = aiService.enqueuePlayerAction(req.params.campaignId, parsed.data);
       return reply.code(201).send({ item });
     },
@@ -139,7 +144,7 @@ export function registerAiRoutes(params: {
   app.post<{ Params: { campaignId: string }; Body: { timeoutMs?: number } }>(
     '/api/campaigns/:campaignId/ai/inbox/wait',
     async (req, reply) => {
-      if (!requireGm(req, req.params.campaignId)) {
+      if (access(req, req.params.campaignId)?.membership.role !== 'gm') {
         return reply.code(403).send({ error: 'GM role required.' });
       }
       const timeoutMs = Number(
@@ -153,7 +158,7 @@ export function registerAiRoutes(params: {
   app.post<{ Params: { campaignId: string }; Body: { actionIds?: string[] } }>(
     '/api/campaigns/:campaignId/ai/inbox/ack',
     async (req, reply) => {
-      if (!requireGm(req, req.params.campaignId)) {
+      if (access(req, req.params.campaignId)?.membership.role !== 'gm') {
         return reply.code(403).send({ error: 'GM role required.' });
       }
       const ids = Array.isArray((req.body as { actionIds?: string[] } | undefined)?.actionIds)
@@ -167,7 +172,7 @@ export function registerAiRoutes(params: {
   app.get<{ Params: { campaignId: string }; Querystring: { limit?: string } }>(
     '/api/campaigns/:campaignId/ai/traces',
     async (req, reply) => {
-      if (!requireGm(req, req.params.campaignId)) {
+      if (access(req, req.params.campaignId)?.membership.role !== 'gm') {
         return reply.code(403).send({ error: 'GM role required.' });
       }
       const limit = Number(req.query.limit ?? '50') || 50;
@@ -178,7 +183,7 @@ export function registerAiRoutes(params: {
   app.get<{ Params: { campaignId: string } }>(
     '/api/campaigns/:campaignId/ai/approvals',
     async (req, reply) => {
-      if (!requireGm(req, req.params.campaignId)) {
+      if (access(req, req.params.campaignId)?.membership.role !== 'gm') {
         return reply.code(403).send({ error: 'GM role required.' });
       }
       return reply.send({ approvals: aiService.getApprovals(req.params.campaignId) });
@@ -188,13 +193,18 @@ export function registerAiRoutes(params: {
   app.post<{ Params: { campaignId: string; approvalId: string }; Body: { decision?: string } }>(
     '/api/campaigns/:campaignId/ai/approvals/:approvalId',
     async (req, reply) => {
-      if (!requireGm(req, req.params.campaignId)) {
+      if (access(req, req.params.campaignId)?.membership.role !== 'gm') {
         return reply.code(403).send({ error: 'GM role required.' });
       }
-      const decision =
-        (req.body as { decision?: string } | undefined)?.decision === 'reject'
-          ? 'reject'
-          : 'approve';
+      const choice = z
+        .object({ decision: z.enum(['approve', 'reject']) })
+        .strict()
+        .safeParse(req.body);
+      if (!choice.success)
+        return reply
+          .code(400)
+          .send({ error: 'An explicit approve or reject decision is required.' });
+      const { decision } = choice.data;
       try {
         const res = aiService.resolveApproval(
           req.params.campaignId,
@@ -203,9 +213,9 @@ export function registerAiRoutes(params: {
         );
         return reply.send(res);
       } catch (err) {
-        return reply.code(404).send({
-          error: err instanceof Error ? err.message : 'Approval not found.',
-        });
+        const status = (err as { statusCode?: number }).statusCode;
+        if (status !== 409 && status !== 404) throw err;
+        return reply.code(status).send({ error: (err as Error).message, requestId: req.id });
       }
     },
   );
@@ -213,7 +223,7 @@ export function registerAiRoutes(params: {
   app.post<{ Params: { campaignId: string } }>(
     '/api/campaigns/:campaignId/ai/run-turn',
     async (req, reply) => {
-      if (!requireGm(req, req.params.campaignId)) {
+      if (access(req, req.params.campaignId)?.membership.role !== 'gm') {
         return reply.code(403).send({ error: 'GM role required.' });
       }
       const parsed = RunTurnBodySchema.safeParse(req.body ?? {});
@@ -269,8 +279,12 @@ export function registerAiRoutes(params: {
         adapter = new MockReplayLlmAdapter(defaultScript);
       }
 
+      const controller = new AbortController();
+      const cancel = () => controller.abort();
+      reply.raw.once('close', cancel);
       try {
         const result = await aiService.orchestrator.runTurn({
+          signal: controller.signal,
           campaignId: req.params.campaignId,
           playerInput,
           adapter,
@@ -280,9 +294,16 @@ export function registerAiRoutes(params: {
         });
         return reply.send({ turn: result });
       } catch (err) {
-        return reply.code(500).send({
-          error: err instanceof Error ? err.message : 'AI GM turn failed.',
+        const timedOut = err instanceof Error && err.name === 'TimeoutError';
+        return reply.code(timedOut ? 504 : 502).send({
+          requestId: req.id,
+          code: timedOut ? 'TURN_TIMEOUT' : 'TURN_FAILED',
+          error: timedOut
+            ? 'AI GM turn timed out. Check campaign history before retrying.'
+            : 'AI GM turn failed. Check campaign history before retrying.',
         });
+      } finally {
+        reply.raw.off('close', cancel);
       }
     },
   );

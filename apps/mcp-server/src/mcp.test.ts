@@ -21,6 +21,7 @@ describe('@aigm/mcp-server Phase 4 stdio + Streamable HTTP protocol tests', () =
 
   it('serves full MCP tool discovery, resources, and live tool calls over Streamable HTTP', async () => {
     // Spin up a lightweight stub VTT HTTP backend to test the full MCP protocol wire path cleanly
+    let ambiguous = false;
     const vttStub = createServer(async (req, res) => {
       const url = req.url ?? '/';
       res.setHeader('content-type', 'application/json');
@@ -30,7 +31,14 @@ describe('@aigm/mcp-server Phase 4 stdio + Streamable HTTP protocol tests', () =
         return;
       }
       if (url === '/api/campaigns') {
-        res.end(JSON.stringify({ campaigns: [{ id: 'camp-roadside-ambush', name: 'Demo' }] }));
+        res.end(
+          JSON.stringify({
+            campaigns: [
+              { id: 'camp-roadside-ambush', name: 'Demo' },
+              ...(ambiguous ? [{ id: 'other' }] : []),
+            ],
+          }),
+        );
         return;
       }
       if (url === '/api/campaigns/camp-roadside-ambush/ai/tools/lookup_pf1e_rule') {
@@ -100,5 +108,10 @@ describe('@aigm/mcp-server Phase 4 stdio + Streamable HTTP protocol tests', () =
     });
     const ruleText = (ruleCall.content as Array<{ text?: string }>)[0]?.text ?? '';
     expect(JSON.parse(ruleText)).toMatchObject({ ok: true, toolName: 'lookup_pf1e_rule' });
+    ambiguous = true;
+    const rejected = await client
+      .callTool({ name: 'modify_hp', arguments: { actorId: 'a', delta: 1 } })
+      .catch((err: Error) => err.message);
+    expect(JSON.stringify(rejected)).toMatch(/multiple campaigns|ambiguous/i);
   });
 });

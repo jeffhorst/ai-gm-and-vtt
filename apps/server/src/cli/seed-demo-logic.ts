@@ -135,15 +135,18 @@ export function seedRoadsideAmbushDemo(params: {
   }
 
   const dispatch = (opSuffix: string, type: string, payload: Record<string, unknown>) =>
-    engine.dispatch({
-      commandId: `cmd-${randomUUID().slice(0, 10)}`,
-      opId: `seed-demo-${campaignId}-${opSuffix}`,
-      campaignId,
-      type,
-      payload,
-      issuedBy,
-      issuedAt: nowIso,
-    });
+    engine.dispatch(
+      {
+        commandId: `cmd-${randomUUID().slice(0, 10)}`,
+        opId: `seed-demo-${campaignId}-${opSuffix}`,
+        campaignId,
+        type,
+        payload,
+        issuedBy,
+        issuedAt: nowIso,
+      },
+      'seed',
+    );
 
   // 1. Import Dexter1.por + dexter_avatar.jpg + dexter_background.txt
   const porPath = resolve(repoRoot, 'Dexter1.por');

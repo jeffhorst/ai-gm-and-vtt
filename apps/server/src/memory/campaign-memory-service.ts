@@ -5,6 +5,7 @@ import {
   type ViewerContext,
   type VisibilityScope,
   canViewerSee,
+  intersectScope,
 } from '@aigm/domain';
 import type { CampaignDbHandle } from '../db/sqlite.js';
 import type { CommandEngine } from '../engine/command-engine.js';
@@ -101,16 +102,22 @@ export class CampaignMemoryService {
     }
 
     for (const npc of Object.values(state.npcs)) {
-      const histText = npc.history
-        .filter((h) => h.visibility !== 'gm_only')
-        .map((h) => h.text)
-        .join(' ');
+      for (const h of npc.history) {
+        rows.push({
+          entityType: 'npc',
+          entityId: npc.id,
+          visibility: intersectScope(npc.visibility, h.visibility),
+          title: npc.name,
+          body: h.text,
+          updatedAt: h.occurredAt,
+        });
+      }
       rows.push({
         entityType: 'npc',
         entityId: npc.id,
         visibility: npc.visibility,
         title: `${npc.name} (${npc.attitude})`,
-        body: `${npc.publicSummary} ${histText}`.trim(),
+        body: npc.publicSummary,
         updatedAt: nowIso,
       });
       if (npc.gmSecrets.trim().length > 0) {
@@ -151,7 +158,10 @@ export class CampaignMemoryService {
       rows.push({
         entityType: 'message',
         entityId: msg.id,
-        visibility: msg.visibility,
+        visibility: intersectScope(
+          state.channels[msg.channelId]?.visibility ?? 'gm_only',
+          msg.visibility,
+        ),
         title: msg.senderName,
         body: msg.body,
         updatedAt: msg.createdAt,
@@ -178,6 +188,7 @@ export class CampaignMemoryService {
           r.updatedAt,
         );
       }
+      this.db.sqlite.prepare('INSERT OR IGNORE INTO memory_index_ready VALUES (?)').run(campaignId);
     });
     tx();
     return rows.length;
@@ -194,33 +205,36 @@ export class CampaignMemoryService {
     limit?: number;
   }): CampaignMemoryHit[] {
     const { campaignId, query, viewer, entityType, limit = 12 } = params;
-    const gmState = this.engine.getCampaignState(campaignId, {
-      userId: viewer.userId,
-      role: 'gm',
-      actorIds: [],
-    });
-    this.reindexCampaign(campaignId, gmState);
-
     const ftsQuery = buildFtsQuery(query);
     if (!ftsQuery) return [];
-
-    const sql = entityType
-      ? `SELECT entity_type, entity_id, visibility, title, body, updated_at
-         FROM campaign_memory_fts
-         WHERE campaign_memory_fts MATCH ? AND campaign_id = ? AND entity_type = ?
-         ORDER BY bm25(campaign_memory_fts)
-         LIMIT ?`
-      : `SELECT entity_type, entity_id, visibility, title, body, updated_at
-         FROM campaign_memory_fts
-         WHERE campaign_memory_fts MATCH ? AND campaign_id = ?
-         ORDER BY bm25(campaign_memory_fts)
-         LIMIT ?`;
-
-    const rawRows = (
-      entityType
-        ? this.db.sqlite.prepare(sql).all(ftsQuery, campaignId, entityType, Math.max(1, limit * 3))
-        : this.db.sqlite.prepare(sql).all(ftsQuery, campaignId, Math.max(1, limit * 3))
-    ) as Array<{
+    const scopes = ['party', ...viewer.actorIds.map((id) => `actor:${id}`)];
+    const sql = `SELECT entity_type, entity_id, visibility, title, body, updated_at FROM campaign_memory_fts
+     WHERE campaign_memory_fts MATCH ? AND campaign_id=?
+     ${entityType ? 'AND entity_type=?' : ''}
+     ${viewer.role === 'gm' ? '' : 'AND visibility IN (SELECT value FROM json_each(?))'}
+     ORDER BY bm25(campaign_memory_fts),rowid LIMIT ?`;
+    const db = this.db.sqlite;
+    const rawRows = db.transaction(() => {
+      if (!db.prepare('SELECT 1 FROM memory_index_ready WHERE campaign_id=?').get(campaignId)) {
+        this.reindexCampaign(
+          campaignId,
+          this.engine.getCampaignState(campaignId, {
+            userId: viewer.userId,
+            role: 'gm',
+            actorIds: [],
+          }),
+        );
+      }
+      return db
+        .prepare(sql)
+        .all(
+          ftsQuery,
+          campaignId,
+          ...(entityType ? [entityType] : []),
+          ...(viewer.role === 'gm' ? [] : [JSON.stringify(scopes)]),
+          Math.max(1, limit),
+        );
+    })() as Array<{
       entity_type: MemoryEntityType;
       entity_id: string;
       visibility: VisibilityScope;
@@ -266,25 +280,18 @@ export class CampaignMemoryService {
     const lastArchivedSeq =
       existingChapters.length > 0 ? (existingChapters[existingChapters.length - 1]?.toSeq ?? 0) : 0;
 
-    const allEvents = this.engine.getEventsSince(campaignId, 0, gmViewer);
-    const maxSeq = allEvents.length > 0 ? (allEvents[allEvents.length - 1]?.seq ?? 1) : 1;
-
+    const maxSeq = Math.max(1, this.engine.streamHead(campaignId).seq);
     const fromSeq = Math.max(1, params.fromSeq ?? lastArchivedSeq + 1);
     const toSeq = Math.max(fromSeq, params.toSeq ?? maxSeq);
-
-    const rangeEvents = allEvents.filter((e) => e.seq >= fromSeq && e.seq <= toSeq);
-    const publicHighlights = rangeEvents
-      .filter((e) => visibility === 'gm_only' || e.visibility === 'party')
-      .map((e) => e.uiAttention?.summary)
-      .filter((s): s is string => Boolean(s && s.trim().length > 0));
-
-    // Deduplicate sequential repetitive summaries and keep crisp chronological bullets
+    let eventsCompacted = 0;
     const uniqueLines: string[] = [];
-    const seen = new Set<string>();
-    for (const line of publicHighlights) {
-      if (!seen.has(line)) {
-        seen.add(line);
-        uniqueLines.push(line);
+    for (const page of this.engine.eventPages(campaignId, fromSeq - 1, gmViewer, toSeq)) {
+      eventsCompacted += page.events.length;
+      for (const event of page.events) {
+        if (uniqueLines.length >= 14) break;
+        if (visibility !== 'gm_only' && event.visibility !== 'party') continue;
+        const line = event.uiAttention?.summary;
+        if (line?.trim() && !uniqueLines.includes(line)) uniqueLines.push(line);
       }
     }
 
@@ -293,10 +300,7 @@ export class CampaignMemoryService {
     const summary =
       customSummary?.trim() ||
       (uniqueLines.length > 0
-        ? uniqueLines
-            .slice(0, 14)
-            .map((l) => `• ${l}`)
-            .join('\n')
+        ? uniqueLines.map((l) => `• ${l}`).join('\n')
         : `Campaign chronicle archived across events #${fromSeq}–#${toSeq}.`);
 
     const chapter: ChapterSummary = {
@@ -321,6 +325,6 @@ export class CampaignMemoryService {
     });
 
     const indexedRows = this.reindexCampaign(campaignId, receipt.state);
-    return { chapter, eventsCompacted: rangeEvents.length, indexedRows };
+    return { chapter, eventsCompacted, indexedRows };
   }
 }

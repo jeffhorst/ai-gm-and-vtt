@@ -17,6 +17,7 @@ export const CommandEnvelopeSchema = z.object({
     userId: EntityIdSchema,
     role: ViewerRoleSchema,
     actorId: EntityIdSchema.nullable().default(null),
+    actorIds: z.array(EntityIdSchema).optional(),
   }),
   issuedAt: IsoTimestampSchema,
 });
@@ -32,6 +33,7 @@ export const DomainEventSchema = z.object({
   visibility: VisibilityScopeSchema.default('party'),
   uiAttention: UiAttentionSchema.optional(),
   occurredAt: IsoTimestampSchema,
+  origin: z.enum(['ai', 'seed', 'table']).optional(),
 });
 export type DomainEvent = z.infer<typeof DomainEventSchema>;
 

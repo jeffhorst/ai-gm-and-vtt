@@ -103,28 +103,49 @@ export async function readPdf(
   file: File,
   progress: (message: string) => void,
   renderPage?: number,
+  signal?: AbortSignal,
 ) {
+  signal?.throwIfAborted();
+  if (file.size > 256 * 1024 * 1024) throw new Error('PDF exceeds the 256 MiB input limit.');
+  const data = await file.arrayBuffer();
+  signal?.throwIfAborted();
   const task = getDocument({
-    data: await file.arrayBuffer(),
+    data,
     isEvalSupported: false,
     maxImageSize: 32000000,
   });
+  let destroying: Promise<void> | undefined;
+  const destroy = () => {
+    destroying ??= task.destroy();
+    return destroying;
+  };
+  const cancel = () => {
+    void destroy().catch(() => {});
+  };
+  signal?.addEventListener('abort', cancel, { once: true });
   try {
     const doc = await task.promise;
+    signal?.throwIfAborted();
     const pages: string[] = [];
     const maps: ModuleAsset[] = [];
     const seen = new Set<string>();
     if (renderPage !== undefined) {
       const page = await doc.getPage(renderPage);
-      const size = page.getViewport({ scale: 1 });
-      const viewport = page.getViewport({
-        scale: Math.min(3, 2800 / Math.max(size.width, size.height)),
-      });
-      const ctx = surface(Math.ceil(viewport.width), Math.ceil(viewport.height));
-      await page.render({ canvas: ctx.canvas, viewport }).promise;
-      return [candidate(ctx, file.name, renderPage, `Page ${renderPage}`)];
+      try {
+        const size = page.getViewport({ scale: 1 });
+        const viewport = page.getViewport({
+          scale: Math.min(3, 2800 / Math.max(size.width, size.height)),
+        });
+        const ctx = surface(Math.ceil(viewport.width), Math.ceil(viewport.height));
+        await page.render({ canvas: ctx.canvas, viewport }).promise;
+        signal?.throwIfAborted();
+        return [candidate(ctx, file.name, renderPage, `Page ${renderPage}`)];
+      } finally {
+        page.cleanup();
+      }
     }
     for (let n = 1; n <= doc.numPages; n++) {
+      signal?.throwIfAborted();
       progress(`${file.name} · page ${n} of ${doc.numPages}`);
       const page = await doc.getPage(n);
       try {
@@ -140,6 +161,7 @@ export async function readPdf(
       rows.push({ source: file.name, page: 1, title: 'No text detected', text: '', kind: 'notes' });
     return [...rows, ...maps].sort((a, b) => a.page - b.page);
   } finally {
-    await task.destroy();
+    signal?.removeEventListener('abort', cancel);
+    await destroy();
   }
 }

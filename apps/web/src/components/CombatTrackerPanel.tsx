@@ -1,5 +1,6 @@
 import type { Actor, CombatEncounter, Token } from '@aigm/domain';
 import { useState } from 'react';
+import { fieldSurface } from './panel-styles.js';
 
 const COMMON_CONDITIONS = [
   'shaken',
@@ -110,7 +111,7 @@ export function CombatTrackerPanel(props: CombatTrackerPanelProps) {
             aria-label="Condition to apply"
             value={condChoice}
             onChange={(e) => setCondChoice(e.target.value)}
-            className="flex-1 rounded border border-slate-700 bg-slate-950 px-1.5 py-0.5 text-slate-200"
+            className={`flex-1 ${fieldSurface} px-1.5 py-0.5 text-slate-200`}
           >
             {COMMON_CONDITIONS.map((c) => (
               <option key={c} value={c}>
@@ -124,7 +125,7 @@ export function CombatTrackerPanel(props: CombatTrackerPanelProps) {
             max={20}
             value={condRounds}
             onChange={(e) => setCondRounds(e.target.value)}
-            className="w-10 rounded border border-slate-700 bg-slate-950 px-1 py-0.5 text-center text-slate-200"
+            className={`w-10 ${fieldSurface} px-1 py-0.5 text-center text-slate-200`}
             title="Duration in rounds (0 = indefinite)"
           />
           <span className="text-slate-500">r</span>

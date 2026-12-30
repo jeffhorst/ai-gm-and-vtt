@@ -6,10 +6,11 @@ import {
   assetKinds,
   readStatBlock,
 } from '@aigm/domain';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { vttApi } from '../lib/api.js';
 import { extractText } from '../lib/module-text.js';
 import { FloorPlan, Forge } from './Forge.js';
+import { Modal } from './Modal.js';
 import './module-studio.css';
 
 type Draft = ModuleAsset & { approved?: boolean; rowId?: number };
@@ -161,6 +162,24 @@ export function ModuleStudio({ state, close, commit, publish }: Props) {
   const [error, warn] = useState('');
   const [library, setLibrary] = useState(false);
   const [comparison, compare] = useState('');
+  const pendingPdf = useRef<AbortController | null>(null);
+  useEffect(() => () => pendingPdf.current?.abort(), []);
+  async function extractPdf(file: File, page?: number) {
+    const controller = new AbortController();
+    pendingPdf.current = controller;
+    status('Reading PDF...');
+    try {
+      const { readPdf } = await import('../lib/module-pdf.js');
+      const assets = await readPdf(file, status, page, controller.signal);
+      controller.signal.throwIfAborted();
+      return assets;
+    } catch (error) {
+      if (controller.signal.aborted) throw new Error('PDF import cancelled.');
+      throw error;
+    } finally {
+      pendingPdf.current = null;
+    }
+  }
   const pdfs = useRef(new Map<string, File>());
   const area = useRef<HTMLTextAreaElement>(null);
   const item = items[index];
@@ -202,8 +221,7 @@ export function ModuleStudio({ state, close, commit, publish }: Props) {
       if (/\.pdf$/i.test(file.name)) {
         if (localPdfs.has(file.name) || pdfs.current.has(file.name))
           throw new Error('PDF filenames must be unique within this draft.');
-        const { readPdf } = await import('../lib/module-pdf.js');
-        const assets = await readPdf(file, status);
+        const assets = await extractPdf(file);
         localPdfs.set(file.name, file);
         rows.push(...assets);
       } else if (/\.(txt|md)$/i.test(file.name)) {
@@ -252,395 +270,392 @@ export function ModuleStudio({ state, close, commit, publish }: Props) {
     compare(`Bestiary · CR ${b.cr} · AC ${b.ac.normal} · HP ${b.hpMax} · ${match.slug}`);
     edit({ compendiumSlug: match.slug });
   }
+  function dismiss() {
+    if (!busy && (library || !items.length || confirm('Discard this draft?'))) close();
+  }
   return (
-    <div className="fixed inset-0 z-[100] grid place-items-center bg-black/75 p-3">
-      <dialog
-        open
-        style={{ position: 'relative', margin: 0, color: 'inherit' }}
-        aria-modal="true"
-        aria-label="Module Review Studio"
-        className="studio flex flex-col rounded-xl border border-slate-700 shadow-2xl bg-slate-950 text-sm overflow-hidden"
-      >
-        <header className="flex items-center gap-4 bg-slate-900 px-5 py-3">
-          <div className="grow">
-            <div className="text-xs text-amber-300 tracking-widest">GM ONLY</div>
-            <h2 className="text-lg font-semibold">Module Review Studio</h2>
-          </div>
-          {library && (
-            <button
-              type="button"
-              onClick={() => {
-                setLibrary(false);
-                setKind('standalone');
-                setTitle('');
-                setItems([]);
-                search('');
-                warn('');
-              }}
-            >
-              Back to import
-            </button>
-          )}
+    <Modal
+      title="Module Review Studio"
+      busy={!!busy}
+      onDismiss={dismiss}
+      className="studio flex flex-col rounded-xl border border-slate-700 shadow-2xl bg-slate-950 text-sm overflow-hidden"
+    >
+      <header className="flex items-center gap-4 bg-slate-900 px-5 py-3">
+        <div className="grow">
+          <div className="text-xs text-amber-300 tracking-widest">GM ONLY</div>
+          <h2 className="text-lg font-semibold">Module Review Studio</h2>
+        </div>
+        {library && (
           <button
             type="button"
-            disabled={!!busy}
             onClick={() => {
-              if (library || !items.length || confirm('Discard this draft?')) close();
+              setLibrary(false);
+              setKind('standalone');
+              setTitle('');
+              setItems([]);
+              search('');
+              warn('');
             }}
           >
-            Close
+            Back to import
           </button>
-        </header>
-        <fieldset disabled={!!busy} className="flex min-h-0 flex-1 flex-col">
-          {!library && (
-            <div className="flex flex-wrap gap-2 px-5 py-3">
-              <label className="pick">
-                Add files
-                <input
-                  hidden
-                  type="file"
-                  multiple
-                  accept=".pdf,.txt,.md"
-                  onChange={(e) => {
-                    const files = Array.from(e.target.files ?? []);
-                    e.target.value = '';
-                    if (files.length) void run(() => load(files));
-                  }}
-                />
-              </label>
+        )}
+        <button type="button" disabled={!!busy} onClick={dismiss}>
+          Close
+        </button>
+      </header>
+      <fieldset disabled={!!busy} className="flex min-h-0 flex-1 flex-col">
+        {!library && (
+          <div className="flex flex-wrap gap-2 px-5 py-3">
+            <label className="pick">
+              Add files
               <input
-                className="grow"
-                placeholder="Module title"
-                aria-label="Module title"
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
-              />
-              <select
-                aria-label="Module type"
-                value={kind}
-                onChange={(e) => setKind(e.target.value as typeof kind)}
-              >
-                {kind === 'generated' && <option value="generated">Generated module</option>}
-                <option value="standalone">Standalone module</option>
-                <option value="adventure-path">Adventure Path</option>
-              </select>
-              <button
-                type="button"
-                onClick={() =>
-                  add([{ title: 'New entry', source: 'Manual', page: 1, text: '', kind: 'notes' }])
-                }
-              >
-                + Entry
-              </button>
-            </div>
-          )}
-          {!item ? (
-            <div className="m-auto max-w-xl space-y-4 p-6 overflow-auto">
-              <Forge
-                onDraft={(pkg) => {
-                  setTitle(pkg.title);
-                  setKind(pkg.kind);
-                  add(pkg.assets);
+                className="sr-only"
+                type="file"
+                multiple
+                accept=".pdf,.txt,.md"
+                onChange={(e) => {
+                  const files = Array.from(e.target.files ?? []);
+                  e.target.value = '';
+                  if (files.length) void run(() => load(files));
                 }}
               />
-              <h3 className="text-xl">Review an adventure</h3>
-              <p className="text-slate-300">
-                Add one or more PDFs, text files or Markdown chapters. Extraction runs in this
-                browser. Check reading order, split mixed passages and approve the entries you want
-                to keep.
-              </p>
-              <p className="text-slate-400">
-                Only approved entries are saved. Maps, handouts and read-aloud text stay private
-                until shared.
-              </p>
-              {!!modules.length && <h4 className="text-amber-200">Campaign library</h4>}
-              {modules.map((m) => (
+            </label>
+            <input
+              className="grow"
+              placeholder="Module title"
+              aria-label="Module title"
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+            />
+            <select
+              aria-label="Module type"
+              value={kind}
+              onChange={(e) => setKind(e.target.value as typeof kind)}
+            >
+              {kind === 'generated' && <option value="generated">Generated module</option>}
+              <option value="standalone">Standalone module</option>
+              <option value="adventure-path">Adventure Path</option>
+            </select>
+            <button
+              type="button"
+              onClick={() =>
+                add([{ title: 'New entry', source: 'Manual', page: 1, text: '', kind: 'notes' }])
+              }
+            >
+              + Entry
+            </button>
+          </div>
+        )}
+        {!item ? (
+          <div className="m-auto max-w-xl space-y-4 p-6 overflow-auto">
+            <Forge
+              onDraft={(pkg) => {
+                setTitle(pkg.title);
+                setKind(pkg.kind);
+                add(pkg.assets);
+              }}
+            />
+            <h3 className="text-xl">Review an adventure</h3>
+            <p className="text-slate-300">
+              Add one or more PDFs, text files or Markdown chapters. Extraction runs in this
+              browser. Check reading order, split mixed passages and approve the entries you want to
+              keep.
+            </p>
+            <p className="text-slate-400">
+              Only approved entries are saved. Maps, handouts and read-aloud text stay private until
+              shared.
+            </p>
+            {!!modules.length && <h4 className="text-amber-200">Campaign library</h4>}
+            {modules.map((m) => (
+              <button
+                type="button"
+                className="block w-full text-left"
+                key={m.id}
+                onClick={() =>
+                  void run(async () => {
+                    const pkg = await vttApi.getModule(state.campaign.id, m.id);
+                    setLibrary(true);
+                    setTitle(pkg.title);
+                    add(pkg.assets);
+                  })
+                }
+              >
+                {m.title} · {m.count} entries
+              </button>
+            ))}
+          </div>
+        ) : (
+          <div className="grid grid-cols-[32%_1fr] min-h-0 flex-1 border-t border-slate-800">
+            <aside className="flex flex-col min-h-0 border-r border-slate-800 bg-slate-900/60">
+              <input
+                className="m-3"
+                aria-label="Filter entries"
+                placeholder="Filter by title, type or text"
+                value={query}
+                onChange={(e) => search(e.target.value)}
+              />
+              {!library && visibleText.length > 0 && (
                 <button
                   type="button"
-                  className="block w-full text-left"
-                  key={m.id}
-                  onClick={() =>
-                    void run(async () => {
-                      const pkg = await vttApi.getModule(state.campaign.id, m.id);
-                      setLibrary(true);
-                      setTitle(pkg.title);
-                      add(pkg.assets);
-                    })
-                  }
-                >
-                  {m.title} · {m.count} entries
-                </button>
-              ))}
-            </div>
-          ) : (
-            <div className="grid grid-cols-[32%_1fr] min-h-0 flex-1 border-t border-slate-800">
-              <aside className="flex flex-col min-h-0 border-r border-slate-800 bg-slate-900/60">
-                <input
-                  className="m-3"
-                  placeholder="Filter by title, type or text"
-                  value={query}
-                  onChange={(e) => search(e.target.value)}
-                />
-                {!library && visibleText.length > 0 && (
-                  <button
-                    type="button"
-                    className="mx-3 mb-2 text-xs"
-                    onClick={() => {
-                      if (
-                        confirm(
-                          `Approve all ${visibleText.length} matching text entries? Maps still require individual review.`,
-                        )
-                      ) {
-                        setItems(
-                          items.map((a) =>
-                            !a.map && !a.geometry && matches(a) ? { ...a, approved: true } : a,
-                          ),
-                        );
-                      }
-                    }}
-                  >
-                    Approve matching text ({visibleText.length})
-                  </button>
-                )}
-                <div className="overflow-y-auto">
-                  {items.map(
-                    (a, i) =>
-                      matches(a) && (
-                        <button
-                          type="button"
-                          className="row"
-                          aria-current={index === i}
-                          key={a.rowId}
-                          onClick={() => {
-                            select(i);
-                            setPageNo(a.page);
-                            compare('');
-                            warn('');
-                          }}
-                        >
-                          <span className="text-xs text-sky-300">
-                            {a.approved ? '✓ ' : ''}
-                            {a.kind} · p. {a.page}
-                          </span>
-                          <span className="block truncate">{a.title}</span>
-                        </button>
-                      ),
-                  )}
-                </div>
-              </aside>
-              <article className="flex flex-col gap-3 overflow-auto p-5 min-w-0" key={item.rowId}>
-                <p className="text-xs text-slate-400 break-all">
-                  {library && `${title} / `}
-                  {item.source} · p. {item.page}{' '}
-                  {[item.chapter, item.room].filter(Boolean).join(' / ')}
-                </p>
-                <div className="flex gap-2">
-                  <select
-                    aria-label="Entry type"
-                    disabled={
-                      library || !!item.map || !!item.geometry || !!item.hex || !!item.budget
+                  className="mx-3 mb-2 text-xs"
+                  onClick={() => {
+                    if (
+                      confirm(
+                        `Approve all ${visibleText.length} matching text entries? Maps still require individual review.`,
+                      )
+                    ) {
+                      setItems(
+                        items.map((a) =>
+                          !a.map && !a.geometry && matches(a) ? { ...a, approved: true } : a,
+                        ),
+                      );
                     }
-                    value={item.kind}
-                    onChange={(e) => {
-                      compare('');
-                      edit({ kind: e.target.value as Draft['kind'], compendiumSlug: undefined });
-                    }}
-                  >
-                    {assetKinds
-                      .filter((k) => !['map', 'battlemap', 'hex'].includes(k) || k === item.kind)
-                      .map((k) => (
-                        <option key={k}>{k}</option>
-                      ))}
-                  </select>
-                  <input
-                    aria-label="Entry title"
-                    readOnly={library}
-                    className="grow min-w-0"
-                    value={item.title}
-                    onChange={(e) => {
-                      compare('');
-                      edit({ title: e.target.value, compendiumSlug: undefined });
-                    }}
-                  />
-                </div>
-                {item.geometry && (
-                  <>
-                    <FloorPlan geometry={item.geometry} />
-                    <p className="text-xs text-slate-400">
-                      {item.geometry.grid.feetPerCell} ft / square ·{' '}
-                      {item.geometry.walls.filter((w) => w.type === 'door').length} doors ·{' '}
-                      {item.geometry.lights.length} lights
-                    </p>
-                  </>
-                )}
-                {item.hex && (
-                  <p>
-                    Hex ({item.hex.q}, {item.hex.r}) · {item.hex.terrain}
-                  </p>
-                )}
-                {item.budget && (
-                  <p>
-                    Target CR {item.budget.cr} · {item.budget.xp} XP
-                  </p>
-                )}
-                {item.map && (
-                  <MapEditor
-                    map={item.map}
-                    title={item.title}
-                    change={library ? undefined : (map) => edit({ map })}
-                  />
-                )}
-                <textarea
-                  aria-label="Entry text"
-                  ref={area}
-                  className={item.map ? 'min-h-16' : 'flex-1 min-h-40'}
-                  readOnly={library}
-                  placeholder="Entry text or map notes"
-                  value={item.text}
-                  onChange={(e) => edit({ text: e.target.value })}
-                />
-                {item.kind === 'statblock' && (
-                  <div className="space-y-2">
-                    <p>
-                      Source ·{' '}
-                      {Object.entries(readStatBlock(item.text))
-                        .map(([k, v]) => `${k.toUpperCase()} ${v ?? '—'}`)
-                        .join(' · ')}
-                    </p>
-                    <p className="text-sky-300">{comparison || item.compendiumSlug}</p>
-                    {!library && (
-                      <button type="button" onClick={() => void run(() => reconcile(item))}>
-                        Compare &amp; link exact bestiary match
-                      </button>
-                    )}
-                  </div>
-                )}
-                {library ? (
-                  ['handout', 'read-aloud', 'map', 'battlemap'].includes(item.kind) && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        void run(async () => {
-                          if (
-                            !confirm(
-                              item.geometry
-                                ? 'Show the title and floor plan to the party and place public PCs and companions in the new scene?'
-                                : item.map
-                                  ? 'Replace the active scene map for the whole party?'
-                                  : 'Share the title and text with the party?',
-                            )
-                          )
-                            return;
-                          await publish(item);
-                          close();
-                        })
-                      }
-                    >
-                      {item.geometry
-                        ? 'Create & activate scene'
-                        : item.map
-                          ? 'Apply map to active scene'
-                          : 'Share with party'}
-                    </button>
-                  )
-                ) : (
-                  <div className="flex flex-wrap gap-3 items-center">
-                    {!item.map && !item.geometry && !item.hex && !item.budget && (
+                  }}
+                >
+                  Approve matching text ({visibleText.length})
+                </button>
+              )}
+              <div className="overflow-y-auto">
+                {items.map(
+                  (a, i) =>
+                    matches(a) && (
                       <button
                         type="button"
+                        className="row"
+                        aria-current={index === i}
+                        key={a.rowId}
                         onClick={() => {
-                          const at = area.current?.selectionStart ?? 0;
-                          if (!at || at === item.text.length) {
-                            warn('Place the cursor inside the passage first.');
-                            return;
-                          }
-                          const rows = items.slice();
-                          rows.splice(
-                            index,
-                            1,
-                            { ...item, text: item.text.slice(0, at), approved: false },
-                            {
-                              ...item,
-                              kind: 'notes',
-                              rowId: nextRow.current++,
-                              title: item.text.slice(at).trim().slice(0, 80),
-                              text: item.text.slice(at),
-                              approved: false,
-                              compendiumSlug: undefined,
-                            },
-                          );
-                          setItems(rows);
-                          select(index + 1);
-                          search('');
+                          select(i);
+                          setPageNo(a.page);
                           compare('');
                           warn('');
                         }}
                       >
-                        Split at cursor
+                        <span className="text-xs text-sky-300">
+                          {a.approved ? '✓ ' : ''}
+                          {a.kind} · p. {a.page}
+                        </span>
+                        <span className="block truncate">{a.title}</span>
                       </button>
-                    )}
-                    {pdfs.current.has(item.source) && (
-                      <div className="flex items-center gap-1">
-                        <input
-                          aria-label="PDF page"
-                          type="number"
-                          className="w-20"
-                          min={1}
-                          value={pageNo}
-                          onChange={(e) => setPageNo(Number(e.target.value))}
-                        />
-                        <button
-                          type="button"
-                          onClick={() =>
-                            void run(async () => {
-                              const { readPdf } = await import('../lib/module-pdf.js');
-                              const file = pdfs.current.get(item.source);
-                              if (file) add(await readPdf(file, status, pageNo));
-                            })
-                          }
-                        >
-                          Add page as map
-                        </button>
-                      </div>
-                    )}
-                    <label className="ml-auto text-emerald-300">
-                      <input
-                        type="checkbox"
-                        disabled={!!item.map && !item.map.checked}
-                        checked={!!item.approved}
-                        onChange={(e) => edit({ approved: e.target.checked })}
-                      />{' '}
-                      Approve entry
-                    </label>
-                  </div>
+                    ),
                 )}
-              </article>
-            </div>
-          )}
-        </fieldset>
-        <footer className="flex items-center gap-4 px-5 py-3 border-t border-slate-800">
-          <span className="grow text-slate-400">
-            {busy ||
-              (error ? (
-                <span className="text-red-300">{error}</span>
-              ) : library ? (
-                `${items.length} entries`
+              </div>
+            </aside>
+            <article className="flex flex-col gap-3 overflow-auto p-5 min-w-0" key={item.rowId}>
+              <p className="text-xs text-slate-400 break-all">
+                {library && `${title} / `}
+                {item.source} · p. {item.page}{' '}
+                {[item.chapter, item.room].filter(Boolean).join(' / ')}
+              </p>
+              <div className="flex gap-2">
+                <select
+                  aria-label="Entry type"
+                  disabled={library || !!item.map || !!item.geometry || !!item.hex || !!item.budget}
+                  value={item.kind}
+                  onChange={(e) => {
+                    compare('');
+                    edit({ kind: e.target.value as Draft['kind'], compendiumSlug: undefined });
+                  }}
+                >
+                  {assetKinds
+                    .filter((k) => !['map', 'battlemap', 'hex'].includes(k) || k === item.kind)
+                    .map((k) => (
+                      <option key={k}>{k}</option>
+                    ))}
+                </select>
+                <input
+                  aria-label="Entry title"
+                  readOnly={library}
+                  className="grow min-w-0"
+                  value={item.title}
+                  onChange={(e) => {
+                    compare('');
+                    edit({ title: e.target.value, compendiumSlug: undefined });
+                  }}
+                />
+              </div>
+              {item.geometry && (
+                <>
+                  <FloorPlan geometry={item.geometry} />
+                  <p className="text-xs text-slate-400">
+                    {item.geometry.grid.feetPerCell} ft / square ·{' '}
+                    {item.geometry.walls.filter((w) => w.type === 'door').length} doors ·{' '}
+                    {item.geometry.lights.length} lights
+                  </p>
+                </>
+              )}
+              {item.hex && (
+                <p>
+                  Hex ({item.hex.q}, {item.hex.r}) · {item.hex.terrain}
+                </p>
+              )}
+              {item.budget && (
+                <p>
+                  Target CR {item.budget.cr} · {item.budget.xp} XP
+                </p>
+              )}
+              {item.map && (
+                <MapEditor
+                  map={item.map}
+                  title={item.title}
+                  change={library ? undefined : (map) => edit({ map })}
+                />
+              )}
+              <textarea
+                aria-label="Entry text"
+                ref={area}
+                className={item.map ? 'min-h-16' : 'flex-1 min-h-40'}
+                readOnly={library}
+                placeholder="Entry text or map notes"
+                value={item.text}
+                onChange={(e) => edit({ text: e.target.value })}
+              />
+              {item.kind === 'statblock' && (
+                <div className="space-y-2">
+                  <p>
+                    Source ·{' '}
+                    {Object.entries(readStatBlock(item.text))
+                      .map(([k, v]) => `${k.toUpperCase()} ${v ?? '—'}`)
+                      .join(' · ')}
+                  </p>
+                  <p className="text-sky-300">{comparison || item.compendiumSlug}</p>
+                  {!library && (
+                    <button type="button" onClick={() => void run(() => reconcile(item))}>
+                      Compare &amp; link exact bestiary match
+                    </button>
+                  )}
+                </div>
+              )}
+              {library ? (
+                ['handout', 'read-aloud', 'map', 'battlemap'].includes(item.kind) && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void run(async () => {
+                        if (
+                          !confirm(
+                            item.geometry
+                              ? 'Show the title and floor plan to the party and place public PCs and companions in the new scene?'
+                              : item.map
+                                ? 'Replace the active scene map for the whole party?'
+                                : 'Share the title and text with the party?',
+                          )
+                        )
+                          return;
+                        await publish(item);
+                        close();
+                      })
+                    }
+                  >
+                    {item.geometry
+                      ? 'Create & activate scene'
+                      : item.map
+                        ? 'Apply map to active scene'
+                        : 'Share with party'}
+                  </button>
+                )
               ) : (
-                `${approved.length} of ${items.length} approved`
-              ))}
-          </span>
-          {!library && (
-            <button
-              type="button"
-              disabled={!!busy || !approved.length || !title.trim()}
-              className="primary"
-              onClick={() => void run(save)}
-            >
-              Import approved ({approved.length})
-            </button>
-          )}
-        </footer>
-      </dialog>
-    </div>
+                <div className="flex flex-wrap gap-3 items-center">
+                  {!item.map && !item.geometry && !item.hex && !item.budget && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const at = area.current?.selectionStart ?? 0;
+                        if (!at || at === item.text.length) {
+                          warn('Place the cursor inside the passage first.');
+                          return;
+                        }
+                        const rows = items.slice();
+                        rows.splice(
+                          index,
+                          1,
+                          { ...item, text: item.text.slice(0, at), approved: false },
+                          {
+                            ...item,
+                            kind: 'notes',
+                            rowId: nextRow.current++,
+                            title: item.text.slice(at).trim().slice(0, 80),
+                            text: item.text.slice(at),
+                            approved: false,
+                            compendiumSlug: undefined,
+                          },
+                        );
+                        setItems(rows);
+                        select(index + 1);
+                        search('');
+                        compare('');
+                        warn('');
+                      }}
+                    >
+                      Split at cursor
+                    </button>
+                  )}
+                  {pdfs.current.has(item.source) && (
+                    <div className="flex items-center gap-1">
+                      <input
+                        aria-label="PDF page"
+                        type="number"
+                        className="w-20"
+                        min={1}
+                        value={pageNo}
+                        onChange={(e) => setPageNo(Number(e.target.value))}
+                      />
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void run(async () => {
+                            const file = pdfs.current.get(item.source);
+                            if (file) add(await extractPdf(file, pageNo));
+                          })
+                        }
+                      >
+                        Add page as map
+                      </button>
+                    </div>
+                  )}
+                  <label className="ml-auto text-emerald-300">
+                    <input
+                      type="checkbox"
+                      disabled={!!item.map && !item.map.checked}
+                      checked={!!item.approved}
+                      onChange={(e) => edit({ approved: e.target.checked })}
+                    />{' '}
+                    Approve entry
+                  </label>
+                </div>
+              )}
+            </article>
+          </div>
+        )}
+      </fieldset>
+      <footer className="flex items-center gap-4 px-5 py-3 border-t border-slate-800">
+        <span className="grow text-slate-400">
+          {busy ||
+            (error ? (
+              <span className="text-red-300">{error}</span>
+            ) : library ? (
+              `${items.length} entries`
+            ) : (
+              `${approved.length} of ${items.length} approved`
+            ))}
+        </span>
+        {busy && pendingPdf.current && (
+          <button type="button" onClick={() => pendingPdf.current?.abort()}>
+            Cancel PDF
+          </button>
+        )}
+        {!library && (
+          <button
+            type="button"
+            disabled={!!busy || !approved.length || !title.trim()}
+            className="primary"
+            onClick={() => void run(save)}
+          >
+            Import approved ({approved.length})
+          </button>
+        )}
+      </footer>
+    </Modal>
   );
 }

@@ -27,6 +27,14 @@ export interface DispatchReceipt {
 export interface CampaignExportBundle {
   readonly format: 'aigm.campaign.export.v1';
   readonly exportedAt: string;
+  readonly assets?: Array<{
+    id: string;
+    name: string;
+    mimeType: string;
+    base64: string;
+    widthPx: number | null;
+    heightPx: number | null;
+  }>;
   readonly state: CampaignState;
   readonly events: readonly DomainEvent[];
   readonly modules?: Record<string, ModulePackage>;
@@ -46,9 +54,75 @@ export class CommandEngine {
     };
   }
 
+  private pending: DomainEvent[] | undefined;
+
+  // Each group is synchronous. Nested dispatches use SQLite savepoints but share
+  // one history slot and publish only after the outer transaction commits.
+  atomic<T>(run: () => T): T {
+    if (this.pending) return run();
+    const events: DomainEvent[] = [];
+    this.pending = events;
+    let result: T;
+    try {
+      result = this.handle.sqlite.transaction(run).immediate();
+    } finally {
+      this.pending = undefined;
+    }
+    for (const event of events) this.emit(event.campaignId, event);
+    return result;
+  }
+
+  resolveOnce<T>(campaignId: string, opId: string, request: unknown, run: () => T): T {
+    const db = this.handle.sqlite;
+    const key = JSON.stringify(request, (_, value) =>
+      value && typeof value === 'object' && !Array.isArray(value)
+        ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
+        : value,
+    );
+    return this.atomic(() => {
+      const prior = db
+        .prepare(
+          'SELECT request_json,response_json FROM action_receipts WHERE campaign_id=? AND op_id=?',
+        )
+        .get(campaignId, opId) as { request_json: string; response_json: string } | undefined;
+      if (prior?.request_json === key) return JSON.parse(prior.response_json) as T;
+      if (
+        prior ||
+        db
+          .prepare('SELECT 1 FROM domain_events WHERE campaign_id=? AND op_id=?')
+          .get(campaignId, opId)
+      ) {
+        throw Object.assign(
+          new Error('Operation ID already used with a different or legacy request.'),
+          { statusCode: 409 },
+        );
+      }
+      const result = run();
+      db.prepare('INSERT INTO action_receipts VALUES (?,?,?,?)').run(
+        campaignId,
+        opId,
+        key,
+        JSON.stringify(result),
+      );
+      return result;
+    });
+  }
+
+  streamHead(campaignId: string) {
+    const initial = this.handle.sqlite
+      .prepare('SELECT created_at FROM snapshots WHERE campaign_id=? AND history_index=0')
+      .get(campaignId) as { created_at: string } | undefined;
+    if (!initial) throw new Error('Campaign not found');
+    return { generation: initial.created_at, seq: this.getNextSeq(campaignId) - 1 };
+  }
+
   private emit(campaignId: string, event: DomainEvent): void {
     for (const listener of this.listeners) {
-      listener(campaignId, event);
+      try {
+        listener(campaignId, event);
+      } catch {
+        console.warn('Campaign listener failed after commit', event.eventId);
+      }
     }
   }
 
@@ -65,7 +139,11 @@ export class CommandEngine {
       .run(campaignId, userId, action, JSON.stringify(details), new Date().toISOString());
   }
 
-  private syncRelationalTables(state: CampaignState, cursorIndex: number): void {
+  private syncRelationalTables(
+    state: CampaignState,
+    cursorIndex: number,
+    movedTokenId?: string,
+  ): void {
     const db = this.handle.sqlite;
     const cid = state.campaign.id;
 
@@ -82,6 +160,17 @@ export class CommandEngine {
       state.campaign.updatedAt,
       cid,
     );
+
+    // token.move only changes the campaign header and one token. Keep the
+    // full rebuild for history navigation, imports and missing projections.
+    const moved = movedTokenId ? state.tokens[movedTokenId] : undefined;
+    if (
+      moved &&
+      db
+        .prepare('UPDATE tokens SET x=?,y=?,data_json=? WHERE campaign_id=? AND id=?')
+        .run(moved.x, moved.y, JSON.stringify(moved), cid, moved.id).changes === 1
+    )
+      return;
 
     // Replace materialized tables for this campaign atomically within the caller's transaction.
     const tablesToClear = [
@@ -336,7 +425,10 @@ export class CommandEngine {
     return projectCampaignForViewer(state, viewer);
   }
 
-  dispatch(rawCommand: CommandEnvelope): DispatchReceipt {
+  dispatch(
+    rawCommand: CommandEnvelope,
+    origin: NonNullable<DomainEvent['origin']> = 'table',
+  ): DispatchReceipt {
     const command = CommandEnvelopeSchema.parse(rawCommand);
     const db = this.handle.sqlite;
 
@@ -358,6 +450,8 @@ export class CommandEngine {
           }
         | undefined;
 
+      if (existing && this.pending)
+        throw Object.assign(new Error('Operation step already committed.'), { statusCode: 409 });
       if (existing) {
         const { state } = this.loadRawState(command.campaignId);
         const existingEvent = DomainEventSchema.parse({
@@ -386,7 +480,7 @@ export class CommandEngine {
       const nowIso = new Date().toISOString();
       const eventId = `evt-${randomUUID().slice(0, 12)}`;
 
-      const { nextState, event } = applyCommandToState({
+      const { nextState, event: applied } = applyCommandToState({
         state,
         command,
         nextSeq,
@@ -394,6 +488,7 @@ export class CommandEngine {
         nowIso,
       });
 
+      const event = { ...applied, origin };
       // Store heavy image data once. Snapshots control which packages are reachable.
       if (command.type === 'module.import') {
         this.storeModule(command.campaignId, eventId, command.payload.package);
@@ -405,7 +500,8 @@ export class CommandEngine {
         cursorIndex,
       );
 
-      const nextHistoryIndex = cursorIndex + 1;
+      const continued = this.pending?.some((evt) => evt.campaignId === command.campaignId);
+      const nextHistoryIndex = continued ? cursorIndex : cursorIndex + 1;
       db.prepare(
         `INSERT INTO domain_events (event_id, campaign_id, seq, op_id, type, visibility, payload_json, ui_attention_json, occurred_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -423,10 +519,15 @@ export class CommandEngine {
 
       db.prepare(
         `INSERT INTO snapshots (campaign_id, history_index, seq, state_json, created_at)
-         VALUES (?, ?, ?, ?, ?)`,
+         VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(campaign_id,history_index) DO UPDATE SET seq=excluded.seq,state_json=excluded.state_json,created_at=excluded.created_at`,
       ).run(command.campaignId, nextHistoryIndex, event.seq, JSON.stringify(nextState), nowIso);
 
-      this.syncRelationalTables(nextState, nextHistoryIndex);
+      this.syncRelationalTables(
+        nextState,
+        nextHistoryIndex,
+        event.type === 'token.move' ? String(event.payload.tokenId) : undefined,
+      );
       this.logAudit(command.campaignId, command.issuedBy.userId, command.type, {
         opId: command.opId,
         seq: event.seq,
@@ -441,24 +542,38 @@ export class CommandEngine {
     })();
 
     if (!result.idempotentReplay) {
-      this.emit(command.campaignId, result.event);
+      if (this.pending) this.pending.push(result.event);
+      else this.emit(command.campaignId, result.event);
     }
     return result;
   }
 
-  undo(campaignId: string, userId: string): { state: CampaignState; event: DomainEvent } {
+  undo(campaignId: string, userId: string) {
+    return this.moveHistory(campaignId, userId, 'undo');
+  }
+
+  redo(campaignId: string, userId: string) {
+    return this.moveHistory(campaignId, userId, 'redo');
+  }
+
+  private moveHistory(
+    campaignId: string,
+    userId: string,
+    direction: 'undo' | 'redo',
+  ): { state: CampaignState; event: DomainEvent } {
     const db = this.handle.sqlite;
     const outcome = db.transaction(() => {
       const { cursorIndex } = this.loadRawState(campaignId);
-      if (cursorIndex <= 0) {
+      if (direction === 'undo' && cursorIndex <= 0) {
         throw new Error('Nothing to undo.');
       }
 
-      const targetIndex = cursorIndex - 1;
+      const targetIndex = cursorIndex + (direction === 'undo' ? -1 : 1);
       const snap = db
         .prepare('SELECT state_json FROM snapshots WHERE campaign_id = ? AND history_index = ?')
         .get(campaignId, targetIndex) as { state_json: string } | undefined;
-      if (!snap) throw new Error('Undo snapshot missing.');
+      if (!snap)
+        throw new Error(direction === 'undo' ? 'Undo snapshot missing.' : 'Nothing to redo.');
 
       const restoredState = CampaignStateSchema.parse(JSON.parse(snap.state_json));
       const nextSeq = this.getNextSeq(campaignId);
@@ -466,14 +581,14 @@ export class CommandEngine {
       const event: DomainEvent = {
         eventId: `evt-${randomUUID().slice(0, 12)}`,
         seq: nextSeq,
-        opId: `undo-${nextSeq}`,
+        opId: `${direction}-${nextSeq}`,
         campaignId,
-        type: 'campaign.undo',
+        type: `campaign.${direction}`,
         payload: { restoredHistoryIndex: targetIndex, revision: restoredState.campaign.revision },
         visibility: 'party',
         uiAttention: {
           domains: ['map', 'character', 'party_gear', 'quests', 'npcs'],
-          summary: `Undid last change (history step ${targetIndex}).`,
+          summary: `${direction === 'undo' ? 'Undid last change' : 'Redid change'} (history step ${targetIndex}).`,
           severity: 'info',
         },
         occurredAt: nowIso,
@@ -495,62 +610,9 @@ export class CommandEngine {
       );
 
       this.syncRelationalTables(restoredState, targetIndex);
-      this.logAudit(campaignId, userId, 'campaign.undo', { restoredHistoryIndex: targetIndex });
-      return { state: restoredState, event };
-    })();
-
-    this.emit(campaignId, outcome.event);
-    return outcome;
-  }
-
-  redo(campaignId: string, userId: string): { state: CampaignState; event: DomainEvent } {
-    const db = this.handle.sqlite;
-    const outcome = db.transaction(() => {
-      const { cursorIndex } = this.loadRawState(campaignId);
-      const targetIndex = cursorIndex + 1;
-      const snap = db
-        .prepare('SELECT state_json FROM snapshots WHERE campaign_id = ? AND history_index = ?')
-        .get(campaignId, targetIndex) as { state_json: string } | undefined;
-      if (!snap) {
-        throw new Error('Nothing to redo.');
-      }
-
-      const restoredState = CampaignStateSchema.parse(JSON.parse(snap.state_json));
-      const nextSeq = this.getNextSeq(campaignId);
-      const nowIso = new Date().toISOString();
-      const event: DomainEvent = {
-        eventId: `evt-${randomUUID().slice(0, 12)}`,
-        seq: nextSeq,
-        opId: `redo-${nextSeq}`,
-        campaignId,
-        type: 'campaign.redo',
-        payload: { restoredHistoryIndex: targetIndex, revision: restoredState.campaign.revision },
-        visibility: 'party',
-        uiAttention: {
-          domains: ['map', 'character', 'party_gear', 'quests', 'npcs'],
-          summary: `Redid change (history step ${targetIndex}).`,
-          severity: 'info',
-        },
-        occurredAt: nowIso,
-      };
-
-      db.prepare(
-        `INSERT INTO domain_events (event_id, campaign_id, seq, op_id, type, visibility, payload_json, ui_attention_json, occurred_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      ).run(
-        event.eventId,
-        event.campaignId,
-        event.seq,
-        event.opId,
-        event.type,
-        event.visibility,
-        JSON.stringify(event.payload),
-        JSON.stringify(event.uiAttention),
-        event.occurredAt,
-      );
-
-      this.syncRelationalTables(restoredState, targetIndex);
-      this.logAudit(campaignId, userId, 'campaign.redo', { restoredHistoryIndex: targetIndex });
+      this.logAudit(campaignId, userId, `campaign.${direction}`, {
+        restoredHistoryIndex: targetIndex,
+      });
       return { state: restoredState, event };
     })();
 
@@ -559,9 +621,40 @@ export class CommandEngine {
   }
 
   getEventsSince(campaignId: string, sinceSeq: number, viewer: ViewerContext): DomainEvent[] {
+    const events: DomainEvent[] = [];
+    for (const page of this.eventPages(
+      campaignId,
+      sinceSeq,
+      viewer,
+      this.streamHead(campaignId).seq,
+    ))
+      events.push(...page.events);
+    return events;
+  }
+
+  *eventPages(campaignId: string, sinceSeq: number, viewer: ViewerContext, through: number) {
+    let cursor = sinceSeq;
+    while (cursor < through) {
+      const page = this.eventPage(campaignId, cursor, viewer, through);
+      yield page;
+      cursor = page.nextSeq;
+    }
+  }
+
+  eventPage(
+    campaignId: string,
+    sinceSeq: number,
+    viewer: ViewerContext,
+    through: number,
+    limit = 128,
+  ) {
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 256)
+      throw new Error('Invalid event page size');
     const rows = this.handle.sqlite
-      .prepare('SELECT * FROM domain_events WHERE campaign_id = ? AND seq > ? ORDER BY seq ASC')
-      .all(campaignId, sinceSeq) as Array<{
+      .prepare(
+        'SELECT * FROM domain_events WHERE campaign_id=? AND seq>? AND seq<=? ORDER BY seq LIMIT ?',
+      )
+      .all(campaignId, sinceSeq, through, limit) as Array<{
       event_id: string;
       campaign_id: string;
       seq: number;
@@ -589,7 +682,9 @@ export class CommandEngine {
       const projected = projectEventForViewer(evt, viewer);
       if (projected) out.push(projected);
     }
-    return out;
+    // Advance over private rows too, including fully hidden pages.
+    const nextSeq = rows.length < limit ? through : (rows.at(-1)?.seq ?? through);
+    return { events: out, nextSeq, through };
   }
 
   getAuditLog(campaignId: string): Array<{
@@ -648,6 +743,14 @@ export class CommandEngine {
         nowIso,
       );
     return { id, sizeBytes: params.bytes.byteLength };
+  }
+
+  assetCampaign(assetId: string) {
+    return (
+      this.handle.sqlite.prepare('SELECT campaign_id FROM maps WHERE id=?').get(assetId) as
+        | { campaign_id: string }
+        | undefined
+    )?.campaign_id;
   }
 
   getMapAsset(assetId: string): { mimeType: string; bytes: Buffer; name: string } | null {
@@ -735,6 +838,20 @@ export class CommandEngine {
     return {
       format: 'aigm.campaign.export.v1',
       exportedAt: new Date().toISOString(),
+      assets: (
+        this.handle.sqlite
+          .prepare(
+            'SELECT id,name,mime_type AS mimeType,width_px AS widthPx,height_px AS heightPx,data_blob FROM maps WHERE campaign_id=?',
+          )
+          .all(campaignId) as Array<{
+          id: string;
+          name: string;
+          mimeType: string;
+          widthPx: number | null;
+          heightPx: number | null;
+          data_blob: Buffer;
+        }>
+      ).map(({ data_blob, ...meta }) => ({ ...meta, base64: data_blob.toString('base64') })),
       modules: Object.fromEntries(
         Object.keys(state.modules).map((id) => [id, this.readModule(campaignId, id)]),
       ),
@@ -754,9 +871,30 @@ export class CommandEngine {
 
     const parsedState = CampaignStateSchema.parse(bundle.state);
     const targetId = newCampaignId ?? parsedState.campaign.id;
+    if (typeof targetId !== 'string' || !targetId.trim() || targetId.length > 128)
+      throw new Error('Invalid campaign ID.');
+    const assets = new Map<string, string>();
+    for (const asset of bundle.assets ?? []) {
+      if (assets.has(asset.id)) throw new Error('Duplicate asset ID.');
+      assets.set(asset.id, `asset-${randomUUID()}`);
+    }
+    // V1 is a state import. Never trust archive pointers into another campaign.
+    const remapped = CampaignStateSchema.parse(
+      JSON.parse(JSON.stringify(parsedState), (key, value) => {
+        if (key === 'campaignId') return targetId;
+        if (key === 'avatarAssetId' || key === 'mapAssetId') return assets.get(value) ?? null;
+        return value;
+      }),
+    );
+    remapped.maps = Object.fromEntries(
+      Object.entries(remapped.maps).flatMap(([key, map]) => {
+        const id = assets.get(key);
+        return id ? [[id, { ...map, id }]] : [];
+      }),
+    );
     const nowIso = new Date().toISOString();
     const stateToStore: CampaignState = {
-      ...parsedState,
+      ...remapped,
       campaign: {
         ...parsedState.campaign,
         id: targetId,
@@ -765,7 +903,12 @@ export class CommandEngine {
     };
 
     this.handle.sqlite.transaction(() => {
-      this.handle.sqlite.prepare('DELETE FROM campaigns WHERE id = ?').run(targetId);
+      if (this.handle.sqlite.prepare('SELECT 1 FROM campaigns WHERE id=?').get(targetId)) {
+        throw Object.assign(
+          new Error('Campaign already exists. Import a state copy with a new campaign ID.'),
+          { statusCode: 409 },
+        );
+      }
 
       this.handle.sqlite
         .prepare(
@@ -796,6 +939,11 @@ export class CommandEngine {
         )
         .run(targetId, stateToStore.campaign.revision, JSON.stringify(stateToStore), nowIso);
 
+      for (const asset of bundle.assets ?? []) {
+        const bytes = Buffer.from(asset.base64, 'base64');
+        if (bytes.toString('base64') !== asset.base64) throw new Error('Invalid asset data.');
+        this.saveMapAsset({ ...asset, id: assets.get(asset.id), campaignId: targetId, bytes });
+      }
       for (const id of Object.keys(stateToStore.modules)) {
         this.storeModule(targetId, id, bundle.modules?.[id]);
       }

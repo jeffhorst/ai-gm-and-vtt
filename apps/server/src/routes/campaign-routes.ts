@@ -1,19 +1,14 @@
-import { randomUUID } from 'node:crypto';
-import {
-  type ViewerContext,
-  ViewerRoleSchema,
-  projectCampaignForViewer,
-  projectEventForViewer,
-} from '@aigm/domain';
-import { monsterBlueprintToActor } from '@aigm/rules-pf1e';
-import { importHeroLabPor } from '@aigm/rules-pf1e/por';
+import { createHash, randomUUID } from 'node:crypto';
+import { ViewerRoleSchema, projectCampaignForViewer, projectEventForViewer } from '@aigm/domain';
+import { PortfolioLimitError, importHeroLabPor } from '@aigm/rules-pf1e/por';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import type { AuthService } from '../auth/auth-service.js';
 import { seedRoadsideAmbushDemo } from '../cli/seed-demo-logic.js';
 import type { Pf1eCompendiumService } from '../compendium/pf1e-compendium-service.js';
 import type { CampaignExportBundle, CommandEngine } from '../engine/command-engine.js';
-import { resolveRequestUser } from './auth-routes.js';
+import { spawnMonster } from '../operations/spawn.js';
+import { campaignAccess, resolveRequestUser } from './auth-routes.js';
 
 const CreateCampaignSchema = z.object({
   id: z.string().min(1).max(64).optional(),
@@ -34,6 +29,7 @@ const DispatchBodySchema = z.object({
 });
 
 const PorImportBodySchema = z.object({
+  opId: z.string().min(1).max(128).optional(),
   porBase64: z.string().min(1),
   avatarBase64: z.string().optional(),
   avatarMimeType: z.string().default('image/jpeg'),
@@ -68,26 +64,21 @@ export function registerCampaignRoutes(params: {
 }): void {
   const { app, auth, engine, compendium, allowSoloFallback } = params;
 
-  function requireViewer(
-    req: Parameters<typeof resolveRequestUser>[0],
-    campaignId: string,
-  ): { user: NonNullable<ReturnType<typeof resolveRequestUser>>; viewer: ViewerContext } | null {
-    const user = resolveRequestUser(req, auth, allowSoloFallback);
-    if (!user) return null;
-    const viewer = auth.getViewerContext(campaignId, user.id);
-    if (!viewer) return null;
-    return { user, viewer };
-  }
+  const requireViewer = campaignAccess(auth, allowSoloFallback);
 
   app.get('/api/campaigns', async (req, reply) => {
     const user = resolveRequestUser(req, auth, allowSoloFallback);
     if (!user) return reply.code(401).send({ error: 'Unauthorized.' });
-    return reply.send({ campaigns: engine.listCampaigns() });
+    return reply.send({
+      campaigns: engine.listCampaigns().filter((c) => auth.getViewerContext(c.id, user.id)),
+    });
   });
 
   app.post('/api/campaigns', async (req, reply) => {
     const user = resolveRequestUser(req, auth, allowSoloFallback);
     if (!user) return reply.code(401).send({ error: 'Unauthorized.' });
+    if (!user.isAdmin)
+      return reply.code(403).send({ error: 'Administrator required to create campaigns.' });
     const parsed = CreateCampaignSchema.safeParse(req.body);
     if (!parsed.success) return reply.code(400).send({ error: parsed.error.flatten() });
 
@@ -102,6 +93,8 @@ export function registerCampaignRoutes(params: {
   app.post('/api/campaigns/seed-demo', async (req, reply) => {
     const user = resolveRequestUser(req, auth, allowSoloFallback);
     if (!user) return reply.code(401).send({ error: 'Unauthorized.' });
+    if (!user.isAdmin)
+      return reply.code(403).send({ error: 'Administrator required to seed a demo.' });
     const result = seedRoadsideAmbushDemo({
       engine,
       compendium,
@@ -134,21 +127,16 @@ export function registerCampaignRoutes(params: {
     Params: { campaignId: string };
     Querystring: { viewAs?: string; actorId?: string };
   }>('/api/campaigns/:campaignId/state', async (req, reply) => {
-    const ctx = requireViewer(req, req.params.campaignId);
+    const ctx = requireViewer(req, req.params.campaignId, req.query);
     if (!ctx) return reply.code(403).send({ error: 'Access denied to campaign.' });
 
-    // GM can preview exact server-projected Player View for any PC token!
-    let effectiveViewer = ctx.viewer;
-    if (ctx.viewer.role === 'gm' && req.query.viewAs === 'player') {
-      effectiveViewer = {
-        userId: ctx.user.id,
-        role: 'player',
-        actorIds: req.query.actorId ? [req.query.actorId] : [],
-      };
-    }
-
+    const effectiveViewer = ctx.viewer;
     const state = engine.getCampaignState(req.params.campaignId, effectiveViewer);
-    return reply.send({ state, perspective: effectiveViewer });
+    return reply.send({
+      state,
+      perspective: effectiveViewer,
+      stream: engine.streamHead(req.params.campaignId),
+    });
   });
 
   app.get<{ Params: { campaignId: string; id: string } }>(
@@ -195,78 +183,47 @@ export function registerCampaignRoutes(params: {
       const parsed = SpawnMonsterBodySchema.safeParse(req.body);
       if (!parsed.success) return reply.code(400).send({ error: parsed.error.flatten() });
 
-      const bp = compendium.getParsedMonsterBlueprint(parsed.data.compendiumSlug);
-      if (!bp) {
-        return reply.code(404).send({ error: `Monster not found: ${parsed.data.compendiumSlug}` });
-      }
-
-      const suffix = randomUUID().slice(0, 6);
-      const actorId = `actor-m-${suffix}`;
-      const tokenId = `tok-m-${suffix}`;
-      const actor = {
-        ...monsterBlueprintToActor(bp, {
-          campaignId: req.params.campaignId,
-          actorId,
-          visibility: parsed.data.visibility,
-        }),
-        name: parsed.data.label ?? bp.name,
-      };
-      const issuedBy = { userId: ctx.user.id, role: 'gm' as const, actorId: null };
-      const issuedAt = new Date().toISOString();
-
-      engine.dispatch({
-        commandId: `cmd-${randomUUID().slice(0, 10)}`,
-        opId: `${parsed.data.opId}:actor`,
-        campaignId: req.params.campaignId,
-        type: 'actor.upsert',
-        payload: { actor },
-        issuedBy,
-        issuedAt,
-      });
-
-      const tokReceipt = engine.dispatch({
-        commandId: `cmd-${randomUUID().slice(0, 10)}`,
-        opId: parsed.data.opId,
-        campaignId: req.params.campaignId,
-        type: 'token.spawn',
-        payload: {
-          token: {
-            id: tokenId,
-            sceneId: parsed.data.sceneId,
-            actorId,
-            label: actor.name,
-            x: parsed.data.x,
-            y: parsed.data.y,
-            elevationFt: 0,
-            sizeSquares: actor.size === 'Large' ? 2 : actor.size === 'Huge' ? 3 : 1,
-            rotationDeg: 0,
-            playerControl: false,
-            visibility: parsed.data.visibility,
-          },
-        },
-        issuedBy,
-        issuedAt,
-      });
-
-      return reply.code(201).send({
-        actorId,
-        tokenId,
-        event: tokReceipt.event,
-        state: projectCampaignForViewer(tokReceipt.state, ctx.viewer),
-      });
+      const { campaignId } = req.params;
+      const { opId, ...input } = parsed.data;
+      const receipt = engine.resolveOnce(
+        campaignId,
+        opId,
+        { userId: ctx.user.id, kind: 'spawn', input },
+        () => spawnMonster(engine, compendium, campaignId, ctx.user.id, input, opId, 'table'),
+      );
+      return reply
+        .code(201)
+        .send({ ...receipt, state: engine.getCampaignState(campaignId, ctx.viewer) });
     },
   );
 
-  app.get<{ Params: { campaignId: string }; Querystring: { sinceSeq?: string } }>(
-    '/api/campaigns/:campaignId/events',
-    async (req, reply) => {
-      const ctx = requireViewer(req, req.params.campaignId);
-      if (!ctx) return reply.code(403).send({ error: 'Access denied to campaign.' });
-      const sinceSeq = Number(req.query.sinceSeq ?? '0') || 0;
-      const events = engine.getEventsSince(req.params.campaignId, sinceSeq, ctx.viewer);
-      return reply.send({ events });
-    },
-  );
+  app.get<{
+    Params: { campaignId: string };
+    Querystring: { sinceSeq?: string; limit?: string; through?: string };
+  }>('/api/campaigns/:campaignId/events', async (req, reply) => {
+    const ctx = requireViewer(req, req.params.campaignId);
+    if (!ctx) return reply.code(403).send({ error: 'Access denied to campaign.' });
+    const sinceSeq = Number(req.query.sinceSeq ?? '0') || 0;
+    if (req.query.limit !== undefined) {
+      const limit = Number(req.query.limit);
+      const head = engine.streamHead(req.params.campaignId);
+      const through = Number(req.query.through ?? head.seq);
+      if (
+        ![sinceSeq, through, limit].every(Number.isSafeInteger) ||
+        limit < 1 ||
+        limit > 256 ||
+        sinceSeq < 0 ||
+        through < sinceSeq ||
+        through > head.seq
+      )
+        return reply.code(400).send({ error: 'Invalid event cursor or page size.' });
+      return reply.send(
+        engine.eventPage(req.params.campaignId, sinceSeq, ctx.viewer, through, limit),
+      );
+    }
+    const events = engine.getEventsSince(req.params.campaignId, sinceSeq, ctx.viewer);
+    return reply.send({ events });
+  });
 
   app.post<{ Params: { campaignId: string } }>(
     '/api/campaigns/:campaignId/commands',
@@ -288,6 +245,7 @@ export function registerCampaignRoutes(params: {
             userId: ctx.user.id,
             role: ctx.viewer.role,
             actorId: ctx.viewer.actorIds[0] ?? null,
+            actorIds: [...ctx.viewer.actorIds],
           },
           issuedAt: new Date().toISOString(),
         });
@@ -372,11 +330,20 @@ export function registerCampaignRoutes(params: {
       const user = resolveRequestUser(req, auth, allowSoloFallback);
       if (!user) return reply.code(401).send({ error: 'Unauthorized.' });
       try {
+        if (!user.isAdmin)
+          return reply.code(403).send({ error: 'Administrator required to import a state copy.' });
         const state = engine.restoreCampaignJson(req.body.bundle, user.id, req.body.newCampaignId);
-        return reply.code(201).send({ state });
+        return reply.code(201).send({
+          state,
+          mode: 'state-copy',
+          historyRestored: false,
+          assetsIncluded: Boolean(req.body.bundle.assets),
+        });
       } catch (err) {
+        if (err instanceof PortfolioLimitError)
+          return reply.code(413).send({ error: err.message, requestId: req.id });
         return reply
-          .code(400)
+          .code((err as { statusCode?: number }).statusCode === 409 ? 409 : 400)
           .send({ error: err instanceof Error ? err.message : 'Restore failed.' });
       }
     },
@@ -394,48 +361,75 @@ export function registerCampaignRoutes(params: {
       if (!parsed.success) return reply.code(400).send({ error: parsed.error.flatten() });
 
       try {
-        let avatarAssetId: string | null = null;
-        if (parsed.data.avatarBase64) {
-          const avatarBytes = Buffer.from(parsed.data.avatarBase64, 'base64');
-          const saved = engine.saveMapAsset({
-            campaignId: req.params.campaignId,
-            name: parsed.data.avatarFilename,
-            mimeType: parsed.data.avatarMimeType,
-            bytes: avatarBytes,
-          });
-          avatarAssetId = saved.id;
-        }
-
-        const porBytes = Buffer.from(parsed.data.porBase64, 'base64');
+        const { campaignId } = req.params;
+        const { opId, porBase64, avatarBase64, avatarFilename, avatarMimeType, backgroundText } =
+          parsed.data;
+        const avatar = avatarBase64 ? Buffer.from(avatarBase64, 'base64') : null;
+        // Parse before acquiring the SQLite write lock. Persist only a compact
+        // fingerprint of the request, never the archive or background text.
         const bundle = importHeroLabPor({
-          porBytes,
-          campaignId: req.params.campaignId,
-          avatarAssetId,
-          backgroundText: parsed.data.backgroundText,
+          porBytes: Buffer.from(porBase64, 'base64'),
+          campaignId,
+          backgroundText,
         });
-
-        const summary = engine.importPorBundle({
-          campaignId: req.params.campaignId,
-          bundle,
-          userId: ctx.user.id,
-        });
-
-        return reply.code(201).send({
-          ...summary,
-          avatarAssetId,
-          state: engine.getCampaignState(req.params.campaignId, ctx.viewer),
-        });
-      } catch (err) {
+        const fingerprint = createHash('sha256')
+          .update(JSON.stringify([bundle.sha256, avatarFilename, avatarMimeType, backgroundText]))
+          .update(avatar ?? '')
+          .digest('hex');
+        const key = opId ?? `por-${bundle.sha256}`;
+        const receipt = engine.resolveOnce(
+          campaignId,
+          key,
+          { kind: 'portfolio', userId: ctx.user.id, fingerprint },
+          () => {
+            const avatarAssetId = avatar
+              ? engine.saveMapAsset({
+                  campaignId,
+                  name: avatarFilename,
+                  mimeType: avatarMimeType,
+                  bytes: avatar,
+                }).id
+              : null;
+            const summary = engine.importPorBundle({
+              campaignId,
+              userId: ctx.user.id,
+              bundle: { ...bundle, primaryActor: { ...bundle.primaryActor, avatarAssetId } },
+            });
+            return { ...summary, avatarAssetId };
+          },
+        );
         return reply
-          .code(400)
+          .code(201)
+          .send({ ...receipt, state: engine.getCampaignState(campaignId, ctx.viewer) });
+      } catch (err) {
+        if (err instanceof PortfolioLimitError)
+          return reply.code(413).send({ error: err.message, requestId: req.id });
+        return reply
+          .code((err as { statusCode?: number }).statusCode === 409 ? 409 : 400)
           .send({ error: err instanceof Error ? err.message : 'Hero Lab .por import failed.' });
       }
     },
   );
 
   app.get<{ Params: { assetId: string } }>('/api/assets/:assetId', async (req, reply) => {
+    const campaignId = engine.assetCampaign(req.params.assetId);
+    const ctx = campaignId && requireViewer(req, campaignId);
+    if (!ctx || !campaignId) return reply.code(404).send({ error: 'Asset not found.' });
+    if (ctx.viewer.role !== 'gm') {
+      const projected = engine.getCampaignState(campaignId, ctx.viewer);
+      if (
+        !Object.values(projected.scenes).some((s) => s.mapAssetId === req.params.assetId) &&
+        !Object.values(projected.actors).some((a) => a.avatarAssetId === req.params.assetId)
+      ) {
+        return reply.code(404).send({ error: 'Asset not found.' });
+      }
+    }
     const asset = engine.getMapAsset(req.params.assetId);
     if (!asset) return reply.code(404).send({ error: 'Asset not found.' });
+    reply
+      .header('X-Content-Type-Options', 'nosniff')
+      .header('Cache-Control', 'private, no-store')
+      .header('Content-Security-Policy', "default-src 'none'; sandbox");
     return reply.type(asset.mimeType).send(asset.bytes);
   });
 }

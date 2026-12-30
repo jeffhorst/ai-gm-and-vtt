@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import Database from 'better-sqlite3';
 import { afterEach, describe, expect, it } from 'vitest';
 import { buildServer } from './app.js';
+import { openCampaignDb } from './db/sqlite.js';
 
 const tempDirs: string[] = [];
 
@@ -32,6 +33,7 @@ describe('@aigm/server Phase 0 smoke tests', () => {
       expect(body.ruleset).toBe('pf1e');
       expect(body.renderer).toBe('2d-pixijs-v8');
       expect(body.campaignDb.ready).toBe(true);
+      expect(body.campaignDb.schemaVersion).toBe('2');
       expect(body.pf1eDb.mounted).toBe(false);
     } finally {
       await server.close();
@@ -68,4 +70,52 @@ describe('@aigm/server Phase 0 smoke tests', () => {
       await server.close();
     }
   });
+});
+
+it('upgrades a pre-ledger campaign twice without changing its contents and refuses future revisions', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'aigm-ledger-'));
+  tempDirs.push(dir);
+  const path = join(dir, 'old.sqlite');
+  const old = new Database(path);
+  old.exec(
+    "CREATE TABLE campaigns(id TEXT PRIMARY KEY, name TEXT,ruleset TEXT,revision INTEGER,created_at TEXT,updated_at TEXT); INSERT INTO campaigns VALUES ('c','unchanged','pf1e',0,'old','old')",
+  );
+  old.close();
+  for (let i = 0; i < 2; i++) {
+    const handle = openCampaignDb(path);
+    try {
+      expect(handle.sqlite.prepare('SELECT * FROM campaigns').get()).toMatchObject({
+        id: 'c',
+        name: 'unchanged',
+        cursor_index: 0,
+      });
+      expect(
+        handle.sqlite
+          .prepare('SELECT version FROM _schema_migrations ORDER BY version')
+          .pluck()
+          .all(),
+      ).toEqual([1, 2]);
+      if (i === 1) handle.sqlite.exec("INSERT INTO _schema_migrations VALUES (3,'future')");
+    } finally {
+      handle.close();
+    }
+  }
+  expect(() => openCampaignDb(path)).toThrow(/migration history/);
+});
+it('rolls back schema changes on a failed upgrade', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'aigm-rollback-'));
+  tempDirs.push(dir);
+  const path = join(dir, 'old.sqlite');
+  const old = new Database(path);
+  old.exec('CREATE TABLE memory_index_ready(legacy TEXT)');
+  old.close();
+  expect(() => openCampaignDb(path)).toThrow(/already exists/);
+  const db = new Database(path, { readonly: true });
+  try {
+    expect(db.prepare("SELECT name FROM sqlite_master WHERE type='table'").pluck().all()).toEqual([
+      'memory_index_ready',
+    ]);
+  } finally {
+    db.close();
+  }
 });

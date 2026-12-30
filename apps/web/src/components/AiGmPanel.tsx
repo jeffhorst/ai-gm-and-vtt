@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { vttApi } from '../lib/api.js';
+import { fieldSurface } from './panel-styles.js';
 
 interface AiGmPanelProps {
   readonly campaignId: string;
@@ -8,17 +9,7 @@ interface AiGmPanelProps {
   readonly onUndo: () => void;
 }
 
-interface TraceItem {
-  id: string;
-  toolName: string;
-  category: string;
-  mutatesState: boolean;
-  ok: boolean;
-  summary: string;
-  ruleCitations: string[];
-  warnings: string[];
-  createdAt: string;
-}
+type TraceItem = Awaited<ReturnType<typeof vttApi.getAiTraces>>['traces'][number];
 
 interface ApprovalItem {
   id: string;
@@ -106,7 +97,9 @@ export function AiGmPanel(props: AiGmPanelProps) {
     setBusy(true);
     setError(null);
     try {
-      await vttApi.resolveAiApproval(campaignId, approvalId, decision);
+      const { approval } = await vttApi.resolveAiApproval(campaignId, approvalId, decision);
+      if (approval.executionOk === false)
+        setError(approval.executionSummary ?? 'Approved action failed.');
       await Promise.all([onRefreshState(), loadAiData()]);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to resolve approval');
@@ -215,7 +208,7 @@ export function AiGmPanel(props: AiGmPanelProps) {
                   e.target.value as 'autonomous' | 'confirm_mechanics' | 'co_gm_copilot',
                 )
               }
-              className="rounded border border-slate-700 bg-slate-950 px-1.5 py-1 text-slate-200"
+              className={`${fieldSurface} px-1.5 py-1 text-slate-200`}
             >
               <option value="autonomous">Autonomous GM</option>
               <option value="confirm_mechanics">Confirm Mechanics</option>
@@ -228,7 +221,7 @@ export function AiGmPanel(props: AiGmPanelProps) {
             <select
               value={role}
               onChange={(e) => setRole(e.target.value)}
-              className="rounded border border-slate-700 bg-slate-950 px-1.5 py-1 text-slate-200"
+              className={`${fieldSurface} px-1.5 py-1 text-slate-200`}
             >
               <option value="lead_gm">Lead GM</option>
               <option value="rules_referee">Rules Referee</option>
@@ -246,7 +239,7 @@ export function AiGmPanel(props: AiGmPanelProps) {
             <select
               value={provider}
               onChange={(e) => setProvider(e.target.value as 'mock' | 'gemini' | 'openai')}
-              className="rounded border border-slate-700 bg-slate-950 px-1.5 py-1 text-slate-200"
+              className={`${fieldSurface} px-1.5 py-1 text-slate-200`}
             >
               <option value="mock">Offline Mock Replay</option>
               <option value="gemini">Google Gemini API</option>
@@ -262,7 +255,7 @@ export function AiGmPanel(props: AiGmPanelProps) {
                 value={apiKey}
                 onChange={(e) => setApiKey(e.target.value)}
                 placeholder="Optional key override"
-                className="rounded border border-slate-700 bg-slate-950 px-1.5 py-1 text-slate-200"
+                className={`${fieldSurface} px-1.5 py-1 text-slate-200`}
               />
             </label>
           )}
@@ -273,7 +266,7 @@ export function AiGmPanel(props: AiGmPanelProps) {
           value={directive}
           onChange={(e) => setDirective(e.target.value)}
           placeholder="Direct GM prompt (or leave blank to process pending player inbox)..."
-          className="rounded border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs text-slate-100 placeholder:text-slate-500"
+          className={`${fieldSurface} px-2 py-1.5 text-xs text-slate-100 placeholder:text-slate-500`}
         />
 
         <div className="flex items-center justify-between gap-2">

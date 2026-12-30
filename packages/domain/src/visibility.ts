@@ -1,3 +1,4 @@
+import { type NpcDossier, NpcDossierSchema } from './entities.js';
 import type { DomainEvent } from './events.js';
 import type { VisibilityScope } from './ids.js';
 import type { Scene2D, WallSegment } from './scene.js';
@@ -15,6 +16,31 @@ export function canViewerSee(scope: VisibilityScope, viewer: ViewerContext): boo
     return viewer.actorIds.includes(targetActorId);
   }
   return false;
+}
+
+export function intersectScope(parent: VisibilityScope, child: VisibilityScope): VisibilityScope {
+  if (parent === 'party') return child;
+  if (child === 'party' || child === parent) return parent;
+  return 'gm_only';
+}
+
+export function controlsActor(state: CampaignState, viewer: ViewerContext, id: string) {
+  const actor = state.actors[id];
+  return Boolean(
+    actor &&
+      canViewerSee(actor.visibility, viewer) &&
+      (viewer.role === 'gm' ||
+        viewer.actorIds.includes(id) ||
+        (actor.ownerActorId && viewer.actorIds.includes(actor.ownerActorId))),
+  );
+}
+
+function projectNpc(npc: NpcDossier, viewer: ViewerContext) {
+  return {
+    ...npc,
+    gmSecrets: '',
+    history: npc.history.filter((h) => canViewerSee(h.visibility, viewer)),
+  };
 }
 
 function projectWallsForViewer(
@@ -81,11 +107,7 @@ export function projectCampaignForViewer(
   const npcs: CampaignState['npcs'] = {};
   for (const [id, npc] of Object.entries(state.npcs)) {
     if (!canViewerSee(npc.visibility, viewer)) continue;
-    npcs[id] = {
-      ...npc,
-      gmSecrets: '',
-      history: npc.history.filter((entry) => canViewerSee(entry.visibility, viewer)),
-    };
+    npcs[id] = projectNpc(npc, viewer);
   }
 
   const combats: CampaignState['combats'] = {};
@@ -116,21 +138,28 @@ export function projectCampaignForViewer(
     }
   }
 
+  const actors = filterRecordByVisibility(state.actors, viewer);
+  const visibleOwner = (owner: string | null) => owner === null || Boolean(actors[owner]);
+  const visibleMaps = new Set(Object.values(scenes).map((s) => s.mapAssetId));
   return {
     campaign: { ...state.campaign },
     modules: {},
     scenes,
-    maps: structuredClone(state.maps),
+    maps: Object.fromEntries(Object.entries(state.maps).filter(([id]) => visibleMaps.has(id))),
     encounterBlueprints: filterRecordByVisibility(state.encounterBlueprints, viewer),
     atlasHexes: filterRecordByVisibility(state.atlasHexes, viewer),
     atlasRoutes: state.atlasRoutes.filter((r) => {
       const hex = state.atlasHexes[r.siteId];
       return Boolean(hex && canViewerSee(hex.visibility, viewer));
     }),
-    actors: filterRecordByVisibility(state.actors, viewer),
+    actors,
     tokens: filterRecordByVisibility(state.tokens, viewer),
-    containers: structuredClone(state.containers),
-    items: structuredClone(state.items),
+    containers: Object.fromEntries(
+      Object.entries(state.containers).filter(([, c]) => visibleOwner(c.ownerActorId)),
+    ),
+    items: Object.fromEntries(
+      Object.entries(state.items).filter(([, i]) => visibleOwner(i.ownerActorId)),
+    ),
     partyTreasury: { ...state.partyTreasury },
     lootDrops: filterRecordByVisibility(state.lootDrops, viewer),
     npcs,
@@ -158,27 +187,36 @@ export function projectEventForViewer(
     return structuredClone(event);
   }
 
-  const payload = structuredClone(event.payload);
-  if ('gmSecrets' in payload) {
-    payload.gmSecrets = '';
+  // Prefer invalidation for nested or unrecognized payloads. The next state
+  // projection supplies the complete visible record.
+  let payload: Record<string, unknown> = {};
+  if (event.type === 'npc.upsert') {
+    const npc = NpcDossierSchema.safeParse(event.payload.npc);
+    if (!npc.success || !canViewerSee(npc.data.visibility, viewer)) return null;
+    payload = { npc: projectNpc(npc.data, viewer) };
+  } else if (event.type === 'message.post') {
+    const { messageId, channelId, senderName, senderActorId, body } = event.payload;
+    payload = { messageId, channelId, senderName, senderActorId, body };
+  } else if (event.type === 'token.move' || event.type === 'rules.record_roll') {
+    payload = structuredClone(event.payload);
   }
   if (
-    event.type === 'scene.upsert_wall' &&
-    payload.wall &&
-    typeof payload.wall === 'object' &&
-    (payload.wall as Record<string, unknown>).secret === true &&
-    (payload.wall as Record<string, unknown>).revealed !== true
+    event.type.startsWith('inventory.') ||
+    event.type.startsWith('loot.claim') ||
+    event.type === 'npc.update_attitude'
   ) {
-    payload.wall = {
-      ...(payload.wall as Record<string, unknown>),
-      type: 'wall',
-      open: false,
-      locked: false,
-      secret: false,
-      revealed: false,
+    return {
+      ...event,
+      payload,
+      uiAttention: event.uiAttention
+        ? {
+            domains: event.uiAttention.domains,
+            severity: event.uiAttention.severity,
+            summary: 'Campaign updated.',
+          }
+        : undefined,
     };
   }
-
   return {
     ...event,
     payload,

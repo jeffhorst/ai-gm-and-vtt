@@ -32,7 +32,14 @@ function verifyPassword(password: string, stored: string): boolean {
 }
 
 export class AuthService {
-  constructor(private readonly handle: CampaignDbHandle) {
+  private readonly gmHash?: string;
+  private readonly currentGmSessions = new Set<string>();
+
+  constructor(
+    private readonly handle: CampaignDbHandle,
+    gmPassword?: string,
+  ) {
+    if (gmPassword) this.gmHash = hashPassword(gmPassword);
     this.ensureSoloGmUser();
   }
 
@@ -48,7 +55,7 @@ export class AuthService {
         `INSERT INTO users (id, username, display_name, password_hash, is_admin, created_at)
          VALUES (?, ?, ?, ?, 1, ?)`,
       )
-      .run('user-solo-gm', 'gm', 'Solo GM', hashPassword('local-gm'), now);
+      .run('user-solo-gm', 'gm', 'Solo GM', hashPassword(randomBytes(32).toString('hex')), now);
   }
 
   getSoloGmUser(): AuthUser {
@@ -108,7 +115,10 @@ export class AuthService {
         }
       | undefined;
 
-    if (!row || !verifyPassword(password, row.password_hash)) {
+    // Never authenticate against the legacy built-in GM password. Existing
+    // accounts and their campaign memberships remain intact.
+    const hash = row?.username === 'gm' ? this.gmHash : row?.password_hash;
+    if (!row || !hash || !verifyPassword(password, hash)) {
       return null;
     }
 
@@ -119,6 +129,7 @@ export class AuthService {
       .prepare('INSERT INTO sessions (token, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)')
       .run(token, row.id, expires.toISOString(), now.toISOString());
 
+    if (row.username === 'gm') this.currentGmSessions.add(token);
     return {
       token,
       user: {
@@ -148,9 +159,9 @@ export class AuthService {
         }
       | undefined;
 
-    if (!row) return null;
-    if (Date.parse(row.expires_at) < Date.now()) {
-      this.handle.sqlite.prepare('DELETE FROM sessions WHERE token = ?').run(token);
+    if (!row || (row.username === 'gm' && !this.currentGmSessions.has(token))) return null;
+    if (Date.parse(row.expires_at) <= Date.now()) {
+      this.logout(token);
       return null;
     }
 
@@ -160,6 +171,11 @@ export class AuthService {
       displayName: row.display_name,
       isAdmin: Boolean(row.is_admin),
     };
+  }
+
+  logout(token: string) {
+    this.currentGmSessions.delete(token);
+    this.handle.sqlite.prepare('DELETE FROM sessions WHERE token = ?').run(token);
   }
 
   setCampaignMember(params: {

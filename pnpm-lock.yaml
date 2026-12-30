@@ -193,9 +193,6 @@ importers:
       '@aigm/ai-gm':
         specifier: workspace:*
         version: link:../../packages/ai-gm
-      '@aigm/domain':
-        specifier: workspace:*
-        version: link:../../packages/domain
       '@modelcontextprotocol/sdk':
         specifier: ^1.11.4
         version: 1.32.3(zod@3.25.76)

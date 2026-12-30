@@ -1,4 +1,5 @@
 import { createServer } from 'node:http';
+import { supportsActionReceipt } from '@aigm/ai-gm';
 import {
   AI_GM_TOOL_CATALOG,
   GM_ROLE_PLAYBOOKS,
@@ -24,20 +25,30 @@ export interface McpServerOptions {
 
 async function fetchJson<T>(
   url: string,
-  options?: { method?: string; body?: unknown; authToken?: string },
+  options?: {
+    method?: string;
+    body?: unknown;
+    authToken?: string;
+    signal?: AbortSignal;
+    deadlineMs?: number;
+  },
 ): Promise<T> {
   const headers: Record<string, string> = { 'content-type': 'application/json' };
   if (options?.authToken) {
     headers.authorization = `Bearer ${options.authToken}`;
   }
+  const deadline = AbortSignal.timeout(options?.deadlineMs ?? 30000);
   const res = await fetch(url, {
+    signal: options?.signal ? AbortSignal.any([deadline, options.signal]) : deadline,
     method: options?.method ?? 'GET',
     headers,
     body: options?.body !== undefined ? JSON.stringify(options.body) : undefined,
   });
   const text = await res.text();
   if (!res.ok) {
-    throw new Error(`VTT Server HTTP ${res.status} on ${url}: ${text}`);
+    throw new Error(
+      `VTT Server HTTP ${res.status} (request ${res.headers.get('x-request-id') ?? 'unknown'})`,
+    );
   }
   return (text ? JSON.parse(text) : {}) as T;
 }
@@ -47,13 +58,18 @@ async function resolveCampaignId(
   explicit?: string,
   fallback?: string,
   authToken?: string,
+  signal?: AbortSignal,
 ): Promise<string> {
   if (explicit && explicit.trim().length > 0) return explicit.trim();
   if (fallback && fallback.trim().length > 0) return fallback.trim();
   const list = await fetchJson<{ campaigns: Array<{ id: string }> }>(
     `${vttServerUrl}/api/campaigns`,
-    { authToken },
+    { authToken, signal },
   );
+  if (list.campaigns.length > 1)
+    throw new Error(
+      'Multiple campaigns available. Specify campaignId or configure VTT_CAMPAIGN_ID.',
+    );
   const first = list.campaigns[0]?.id;
   if (!first) {
     throw new Error(
@@ -122,8 +138,17 @@ export function createVttMcpServer(options: McpServerOptions): Server {
           campaignId: {
             type: 'string',
             description:
-              'Optional campaign ID (auto-resolves to first active campaign when omitted).',
+              'Required if more than one accessible campaign exists and no default is configured.',
           },
+          ...(supportsActionReceipt(tool)
+            ? {
+                opId: {
+                  type: 'string',
+                  description:
+                    'Stable operation ID for replay of an autonomous action. Reuse only for the same request.',
+                },
+              }
+            : {}),
           autonomyMode: {
             type: 'string',
             enum: ['autonomous', 'confirm_mechanics', 'co_gm_copilot'],
@@ -140,17 +165,23 @@ export function createVttMcpServer(options: McpServerOptions): Server {
     tools: mcpTools,
   }));
 
-  server.setRequestHandler(CallToolRequestSchema, async (request) => {
+  server.setRequestHandler(CallToolRequestSchema, async (request, { signal }) => {
     const { name } = request.params;
     const rawArgs = (request.params.arguments ?? {}) as Record<string, unknown>;
 
     if (name === 'vtt_health') {
-      const data = await fetchJson(`${baseUrl}/api/health`, { authToken: options.authToken });
+      const data = await fetchJson(`${baseUrl}/api/health`, {
+        signal,
+        authToken: options.authToken,
+      });
       return { content: [{ type: 'text', text: JSON.stringify(data, null, 2) }] };
     }
 
     if (name === 'vtt_list_campaigns') {
-      const data = await fetchJson(`${baseUrl}/api/campaigns`, { authToken: options.authToken });
+      const data = await fetchJson(`${baseUrl}/api/campaigns`, {
+        signal,
+        authToken: options.authToken,
+      });
       return { content: [{ type: 'text', text: JSON.stringify(data, null, 2) }] };
     }
 
@@ -160,6 +191,7 @@ export function createVttMcpServer(options: McpServerOptions): Server {
       explicitCid,
       options.defaultCampaignId,
       options.authToken,
+      signal,
     );
 
     if (name === 'wait_for_player_action') {
@@ -169,6 +201,8 @@ export function createVttMcpServer(options: McpServerOptions): Server {
         {
           method: 'POST',
           body: { timeoutMs },
+          deadlineMs: 70000,
+          signal,
           authToken: options.authToken,
         },
       );
@@ -180,15 +214,17 @@ export function createVttMcpServer(options: McpServerOptions): Server {
       throw new Error(`Unknown MCP tool: ${name}`);
     }
 
-    const { campaignId: _cid, autonomyMode, ...toolArgs } = rawArgs;
+    const { campaignId: _cid, autonomyMode, opId, ...toolArgs } = rawArgs;
     const response = await fetchJson<{ result: unknown }>(
       `${baseUrl}/api/campaigns/${encodeURIComponent(campaignId)}/ai/tools/${encodeURIComponent(name)}`,
       {
         method: 'POST',
         body: {
           args: toolArgs,
+          opId,
           ...(typeof autonomyMode === 'string' ? { autonomyMode } : {}),
         },
+        signal,
         authToken: options.authToken,
       },
     );
@@ -234,11 +270,14 @@ export function createVttMcpServer(options: McpServerOptions): Server {
     ],
   }));
 
-  server.setRequestHandler(ReadResourceRequestSchema, async (request) => {
+  server.setRequestHandler(ReadResourceRequestSchema, async (request, { signal }) => {
     const uri = request.params.uri;
 
     if (uri === 'vtt://campaigns') {
-      const data = await fetchJson(`${baseUrl}/api/campaigns`, { authToken: options.authToken });
+      const data = await fetchJson(`${baseUrl}/api/campaigns`, {
+        signal,
+        authToken: options.authToken,
+      });
       return {
         contents: [{ uri, mimeType: 'application/json', text: JSON.stringify(data, null, 2) }],
       };
@@ -259,7 +298,7 @@ export function createVttMcpServer(options: McpServerOptions): Server {
       const cid = decodeURIComponent(snapMatch[1]);
       const data = await fetchJson(
         `${baseUrl}/api/campaigns/${encodeURIComponent(cid)}/ai/snapshot`,
-        { authToken: options.authToken },
+        { signal, authToken: options.authToken },
       );
       return {
         contents: [{ uri, mimeType: 'application/json', text: JSON.stringify(data, null, 2) }],
@@ -270,6 +309,7 @@ export function createVttMcpServer(options: McpServerOptions): Server {
     if (inboxMatch?.[1]) {
       const cid = decodeURIComponent(inboxMatch[1]);
       const data = await fetchJson(`${baseUrl}/api/campaigns/${encodeURIComponent(cid)}/ai/inbox`, {
+        signal,
         authToken: options.authToken,
       });
       return {
@@ -311,17 +351,24 @@ export async function startHttpMcpServer(params: {
   port?: number;
 }): Promise<RunningHttpMcpServer> {
   const host = params.host ?? process.env.MCP_HOST ?? '127.0.0.1';
+  if (!['127.0.0.1', '::1', 'localhost'].includes(host))
+    throw new Error('MCP HTTP is loopback only.');
+  const accessToken = process.env.MCP_ACCESS_TOKEN;
+  if ((params.authToken || process.env.VTT_AUTH_TOKEN) && !accessToken)
+    throw new Error('Configure MCP_ACCESS_TOKEN for authenticated upstream access.');
   const requestedPort = params.port ?? Number(process.env.MCP_PORT ?? '3002');
 
   const httpServer = createServer(async (req, res) => {
-    // Allow local browser / IDE MCP clients
-    res.setHeader('access-control-allow-origin', '*');
-    res.setHeader('access-control-allow-methods', 'GET, POST, DELETE, OPTIONS');
-    res.setHeader('access-control-allow-headers', 'content-type, mcp-session-id, authorization');
-
-    if (req.method === 'OPTIONS') {
-      res.writeHead(204);
-      res.end();
+    // Native clients only. Never inherit browser authority from the bridge.
+    if (
+      req.headers.origin ||
+      !/^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i.test(req.headers.host ?? '')
+    ) {
+      res.writeHead(403).end();
+      return;
+    }
+    if (accessToken && req.headers.authorization !== `Bearer ${accessToken}`) {
+      res.writeHead(401).end();
       return;
     }
 
@@ -346,8 +393,8 @@ export async function startHttpMcpServer(params: {
 
     const mcpServer = createVttMcpServer({
       vttServerUrl: params.vttServerUrl,
-      defaultCampaignId: params.defaultCampaignId,
-      authToken: params.authToken,
+      defaultCampaignId: params.defaultCampaignId ?? process.env.VTT_CAMPAIGN_ID,
+      authToken: params.authToken ?? process.env.VTT_AUTH_TOKEN,
     });
     const transport = new StreamableHTTPServerTransport({
       sessionIdGenerator: undefined,
@@ -380,7 +427,7 @@ export async function startHttpMcpServer(params: {
 
   const addr = httpServer.address();
   const actualPort = typeof addr === 'object' && addr ? addr.port : requestedPort;
-  const url = `http://${host}:${actualPort}/mcp`;
+  const url = `http://${host === '::1' ? '[::1]' : host}:${actualPort}/mcp`;
 
   return {
     url,

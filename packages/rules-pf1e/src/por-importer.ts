@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { inflateRawSync } from 'node:zlib';
+import { crc32, inflateRawSync } from 'node:zlib';
 import type {
   AbilityScores,
   Actor,
@@ -13,6 +13,7 @@ import type {
   SpellEntry,
   TrackedResource,
 } from '@aigm/domain';
+import { slugify } from './slug.js';
 import { type XmlNode, findChild, findChildren, findDescendant, parseXmlSafe } from './xml-safe.js';
 
 export interface PorArchiveEntry {
@@ -40,14 +41,24 @@ export interface PorImportBundle {
   readonly starterChannels: readonly MessageChannel[];
 }
 
+export class PortfolioLimitError extends Error {
+  readonly statusCode = 413;
+}
+const entryLimit = 16 * 1024 * 1024;
+const totalLimit = 64 * 1024 * 1024;
 /**
  * Pure-Node in-memory ZIP reader supporting store (0) and deflate (8).
  */
 export function readZipEntries(zipBytes: Buffer): Map<string, Buffer> {
+  if (zipBytes.length > 25 * 1024 * 1024)
+    throw new PortfolioLimitError('Portfolio archive exceeds 25 MiB.');
   let eocdOffset = -1;
   const minOffset = Math.max(0, zipBytes.length - 65558);
   for (let i = zipBytes.length - 22; i >= minOffset; i -= 1) {
-    if (zipBytes.readUInt32LE(i) === 0x06054b50) {
+    if (
+      zipBytes.readUInt32LE(i) === 0x06054b50 &&
+      i + 22 + zipBytes.readUInt16LE(i + 20) === zipBytes.length
+    ) {
       eocdOffset = i;
       break;
     }
@@ -58,12 +69,29 @@ export function readZipEntries(zipBytes: Buffer): Map<string, Buffer> {
 
   const totalEntries = zipBytes.readUInt16LE(eocdOffset + 10);
   let cdOffset = zipBytes.readUInt32LE(eocdOffset + 16);
+  if (totalEntries > 2048) throw new PortfolioLimitError('ZIP archive exceeds 2048 entries.');
+  if (
+    zipBytes.readUInt32LE(eocdOffset + 4) !== 0 ||
+    zipBytes.readUInt16LE(eocdOffset + 8) !== totalEntries ||
+    cdOffset + zipBytes.readUInt32LE(eocdOffset + 12) !== eocdOffset
+  )
+    throw new Error('Invalid or multipart ZIP archive.');
+  const directory = cdOffset;
+  let remaining = totalLimit;
   const entries = new Map<string, Buffer>();
 
   for (let i = 0; i < totalEntries; i += 1) {
-    if (cdOffset + 46 > zipBytes.length || zipBytes.readUInt32LE(cdOffset) !== 0x02014b50) {
-      break;
+    if (cdOffset + 46 > eocdOffset || zipBytes.readUInt32LE(cdOffset) !== 0x02014b50) {
+      throw new Error('Invalid ZIP directory.');
     }
+    if (zipBytes.readUInt16LE(cdOffset + 8) & 1)
+      throw new Error('Encrypted ZIP entries are unsupported.');
+    const expanded = zipBytes.readUInt32LE(cdOffset + 24);
+    const checksum = zipBytes.readUInt32LE(cdOffset + 16);
+    if (expanded > Math.min(entryLimit, remaining))
+      throw new PortfolioLimitError(
+        'ZIP expansion limit exceeded (16 MiB per entry, 64 MiB total).',
+      );
     const compression = zipBytes.readUInt16LE(cdOffset + 10);
     const compressedSize = zipBytes.readUInt32LE(cdOffset + 20);
     const nameLen = zipBytes.readUInt16LE(cdOffset + 28);
@@ -73,31 +101,44 @@ export function readZipEntries(zipBytes: Buffer): Map<string, Buffer> {
     const name = zipBytes.subarray(cdOffset + 46, cdOffset + 46 + nameLen).toString('utf8');
     cdOffset += 46 + nameLen + extraLen + commentLen;
 
+    if (
+      cdOffset > eocdOffset ||
+      localHeaderOffset + 30 > directory ||
+      zipBytes.readUInt32LE(localHeaderOffset) !== 0x04034b50 ||
+      zipBytes.readUInt16LE(localHeaderOffset + 8) !== compression ||
+      zipBytes.readUInt16LE(localHeaderOffset + 6) & 1
+    )
+      throw new Error('Invalid ZIP local header.');
     if (name.endsWith('/')) continue;
 
     const lNameLen = zipBytes.readUInt16LE(localHeaderOffset + 26);
     const lExtraLen = zipBytes.readUInt16LE(localHeaderOffset + 28);
     const dataStart = localHeaderOffset + 30 + lNameLen + lExtraLen;
-    const rawSlice = zipBytes.subarray(dataStart, dataStart + compressedSize);
-
-    if (compression === 0) {
-      entries.set(name, Buffer.from(rawSlice));
-    } else if (compression === 8) {
-      entries.set(name, inflateRawSync(rawSlice));
-    } else {
-      throw new Error(`Unsupported ZIP compression method ${compression} for ${name}.`);
-    }
+    if (
+      dataStart + compressedSize > directory ||
+      entries.has(name) ||
+      name !== zipBytes.toString('utf8', localHeaderOffset + 30, localHeaderOffset + 30 + lNameLen)
+    )
+      throw new Error('Invalid ZIP entry.');
+    const raw = zipBytes.subarray(dataStart, dataStart + compressedSize);
+    let bytes: Buffer;
+    if (compression === 0) bytes = raw;
+    else if (compression === 8) {
+      try {
+        bytes = inflateRawSync(raw, { maxOutputLength: Math.max(1, expanded) });
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ERR_BUFFER_TOO_LARGE')
+          throw new PortfolioLimitError('ZIP entry exceeds declared size limit.');
+        throw new Error('Invalid deflated ZIP entry.');
+      }
+    } else throw new Error('Unsupported ZIP compression method.');
+    if (bytes.length !== expanded || crc32(bytes) !== checksum)
+      throw new Error('ZIP size or checksum mismatch.');
+    remaining -= bytes.length;
+    entries.set(name, bytes);
   }
-
+  if (cdOffset !== eocdOffset) throw new Error('Invalid ZIP directory length.');
   return entries;
-}
-
-function slugify(value: string): string {
-  return value
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 48);
 }
 
 function parseSignedInt(raw: string | undefined, fallback = 0): number {

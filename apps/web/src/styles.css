@@ -1,1 +1,78 @@
 @import "tailwindcss";
+
+:focus-visible {
+  outline: 2px solid #7dd3fc;
+  outline-offset: -2px;
+}
+.vtt-dialog {
+  margin: auto;
+  color: #f1f5f9;
+  max-height: 94dvh;
+  max-width: 96vw;
+}
+.vtt-dialog:not(.studio) {
+  width: min(28rem, 94vw);
+  overflow: auto;
+  background: transparent;
+}
+.vtt-dialog::backdrop {
+  background: rgb(0 0 0 / 72%);
+}
+.studio .pick:focus-within {
+  outline: 2px solid #7dd3fc;
+}
+.app-header {
+  max-height: 24dvh;
+  overflow: auto;
+}
+.workspace > main > .shrink-0 {
+  max-height: 16dvh;
+  overflow: auto;
+}
+@media (width < 75rem) {
+  .pane-switch {
+    display: flex;
+  }
+  .workspace:not([data-pane="Party"]) > .party-tools,
+  .workspace[data-pane="Party"] > .table-tools {
+    display: none;
+  }
+}
+@media (width < 54rem) {
+  .workspace:not([data-pane="Board"]) > main,
+  .workspace[data-pane="Board"] > .table-tools {
+    display: none;
+  }
+  .workspace > aside {
+    width: 100%;
+    min-width: 0;
+    overflow: auto;
+  }
+  .app-header > div {
+    min-width: 0;
+    max-width: 100%;
+  }
+  .app-header > div:first-child > span {
+    flex-shrink: 0;
+  }
+  .app-header > div:first-child > .truncate {
+    flex-shrink: 1;
+  }
+  .studio header,
+  .studio footer {
+    flex-wrap: wrap;
+    padding: .5rem;
+    gap: .4rem;
+  }
+  .studio fieldset {
+    overflow: auto;
+  }
+  .studio fieldset > .grid {
+    grid-template-columns: 1fr;
+    grid-template-rows: 10rem minmax(16rem, 1fr);
+  }
+  .studio :is(input, select) {
+    min-width: 0;
+    max-width: 100%;
+  }
+}

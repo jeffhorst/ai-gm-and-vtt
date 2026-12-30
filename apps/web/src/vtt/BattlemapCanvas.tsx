@@ -1,3 +1,4 @@
+/// <reference types="vite/client" />
 import type {
   Actor,
   CombatEncounter,
@@ -13,6 +14,8 @@ import {
   computeAoeCells,
   gridCellToCenterPixel,
   hasLineOfSight,
+  hexMetrics,
+  hexVertices,
   measureGridDistanceFt,
   pixelToGridCell,
   wallBlocksLos,
@@ -206,11 +209,29 @@ export function BattlemapCanvas(props: BattlemapCanvasProps) {
     aoeRadiusFt,
   } = props;
 
-  // Re-render PixiJS scene layers whenever authoritative state changes
+  const previousDraw = useRef<{ world: Container; key: string } | null>(null);
+  // Snapshot refreshes replace every object even on chat-only updates.
+  // Include all scene inputs and only actors represented on this board.
   useEffect(() => {
     const world = worldRef.current;
     if (!rendererReady || !world) return;
 
+    const key = JSON.stringify([
+      scene,
+      tokens,
+      tokens.map((t) => actors[t.actorId]),
+      activeCombat,
+      perspective,
+      perspectiveActorId,
+      losPeek,
+      selectedTokenId,
+      aoeShape,
+      aoeRadiusFt,
+      aoeOrigin,
+      pingState,
+    ]);
+    if (previousDraw.current?.world === world && previousDraw.current.key === key) return;
+    const drawStart = performance.now();
     for (const child of world.removeChildren()) {
       child.destroy({ children: true });
     }
@@ -263,19 +284,21 @@ export function BattlemapCanvas(props: BattlemapCanvasProps) {
         }
         gridG.stroke({ width: 1, color: gColor, alpha: scene.grid.opacity });
       } else {
-        const r = cell * 0.55;
-        const wHex = Math.sqrt(3) * r;
-        const hHex = 1.5 * r;
-        for (let row = 0; row * hHex <= scene.heightPx + r; row += 1) {
-          for (let col = 0; col * wHex <= scene.widthPx + wHex; col += 1) {
-            const cx = col * wHex + (row % 2 === 1 ? wHex / 2 : 0) + scene.grid.offsetX;
-            const cy = row * hHex + scene.grid.offsetY;
-            const pts: number[] = [];
-            for (let k = 0; k < 6; k += 1) {
-              const ang = ((60 * k - 30) * Math.PI) / 180;
-              pts.push(cx + r * Math.cos(ang), cy + r * Math.sin(ang));
-            }
-            gridG.poly(pts).stroke({ width: 1, color: gColor, alpha: scene.grid.opacity });
+        const { width, stride, radius } = hexMetrics(scene.grid);
+        const { offsetX, offsetY } = scene.grid;
+        for (
+          let row = Math.floor(-offsetY / stride);
+          row * stride + offsetY <= scene.heightPx + radius;
+          row++
+        ) {
+          for (
+            let col = Math.floor(-offsetX / width) - 1;
+            col * width + offsetX <= scene.widthPx + width;
+            col++
+          ) {
+            gridG
+              .poly(hexVertices({ row, col }, scene.grid))
+              .stroke({ width: 1, color: gColor, alpha: scene.grid.opacity });
           }
         }
       }
@@ -321,16 +344,19 @@ export function BattlemapCanvas(props: BattlemapCanvasProps) {
         origin: aoeOrigin,
         radiusFt: aoeRadiusFt,
         feetPerCell: scene.grid.feetPerCell,
+        gridType: scene.grid.type,
         diagonalRule: scene.grid.diagonalRule,
       });
       for (const c of cells) {
-        aoeG
-          .rect(
+        if (scene.grid.type === 'hex') aoeG.poly(hexVertices(c, scene.grid));
+        else
+          aoeG.rect(
             scene.grid.offsetX + c.col * scene.grid.cellSizePx,
             scene.grid.offsetY + c.row * scene.grid.cellSizePx,
             scene.grid.cellSizePx,
             scene.grid.cellSizePx,
-          )
+          );
+        aoeG
           .fill({ color: 0xa855f7, alpha: 0.24 })
           .stroke({ width: 1, color: 0xc084fc, alpha: 0.65 });
       }
@@ -338,7 +364,9 @@ export function BattlemapCanvas(props: BattlemapCanvasProps) {
     }
 
     // Layer 5: PF1e Dynamic Lights
-    const pxPerFt = scene.grid.cellSizePx / scene.grid.feetPerCell;
+    const pxPerFt =
+      (scene.grid.type === 'hex' ? hexMetrics(scene.grid).width : scene.grid.cellSizePx) /
+      scene.grid.feetPerCell;
     const lightLayer = new Graphics();
     if (scene.lightingEnabled) {
       const ambientAlpha =
@@ -566,6 +594,12 @@ export function BattlemapCanvas(props: BattlemapCanvasProps) {
         .stroke({ width: 2, color: 0xfef08a, alpha: 0.9 });
       world.addChild(pingG);
     }
+    previousDraw.current = { world, key };
+    if (import.meta.env.DEV && hostRef.current) {
+      const stats = hostRef.current.dataset;
+      stats.boardDraws = String(Number(stats.boardDraws ?? 0) + 1);
+      stats.boardDrawMs = String(performance.now() - drawStart);
+    }
   }, [
     rendererReady,
     scene,
@@ -751,6 +785,7 @@ export function BattlemapCanvas(props: BattlemapCanvasProps) {
         from: fromCell,
         to: toCell,
         feetPerCell: props.scene.grid.feetPerCell,
+        gridType: props.scene.grid.type,
         diagonalRule: props.scene.grid.diagonalRule,
       });
       const blocked = !hasLineOfSight(
@@ -759,7 +794,7 @@ export function BattlemapCanvas(props: BattlemapCanvasProps) {
         props.scene.walls,
       );
       setHudMeasure(
-        `${distFt} ft (${props.scene.grid.diagonalRule})${blocked ? ' · Wall/Door Blocked' : distFt <= 30 ? ' · Single Move' : distFt <= 60 ? ' · Double Move' : ' · Run'}`,
+        `${distFt} ft (${props.scene.grid.type === 'hex' ? 'hex' : props.scene.grid.diagonalRule})${blocked ? ' · Wall/Door Blocked' : distFt <= 30 ? ' · Single Move' : distFt <= 60 ? ' · Double Move' : ' · Run'}`,
       );
     }
   };

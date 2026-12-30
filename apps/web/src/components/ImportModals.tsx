@@ -1,6 +1,7 @@
 import type { PendingRollRequest } from '@aigm/domain';
 import { useState } from 'react';
 import { type GridDetectionResult, detectSquareGridFromImageData } from '../lib/grid-detect.js';
+import { Modal } from './Modal.js';
 
 function fileToBase64(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -66,11 +67,17 @@ export function PorImportModal({ open, onClose, onImport }: PorImportModalProps)
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
-      <div className="w-full max-w-md rounded-xl border border-slate-700 bg-slate-900 p-4 text-xs shadow-2xl">
+    <Modal title="Import Hero Lab (.por) Character" busy={busy} onDismiss={onClose}>
+      <div className="mx-auto w-full max-w-md rounded-xl border border-slate-700 bg-slate-900 p-4 text-xs shadow-2xl">
         <div className="mb-3 flex items-center justify-between">
           <h2 className="text-sm font-bold text-amber-300">Import Hero Lab (.por) Character</h2>
-          <button type="button" onClick={onClose} className="text-slate-400 hover:text-white">
+          <button
+            type="button"
+            disabled={busy}
+            aria-label="Close"
+            onClick={onClose}
+            className="text-slate-400 hover:text-white"
+          >
             ✕
           </button>
         </div>
@@ -113,6 +120,7 @@ export function PorImportModal({ open, onClose, onImport }: PorImportModalProps)
           <div className="flex justify-end gap-2 pt-1">
             <button
               type="button"
+              disabled={busy}
               onClick={onClose}
               className="rounded bg-slate-800 px-3 py-1.5 text-slate-300 hover:bg-slate-700"
             >
@@ -129,7 +137,7 @@ export function PorImportModal({ open, onClose, onImport }: PorImportModalProps)
           </div>
         </div>
       </div>
-    </div>
+    </Modal>
   );
 }
 
@@ -234,13 +242,19 @@ export function MapUploadModal({ open, onClose, onApplyMap }: MapUploadModalProp
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
-      <div className="w-full max-w-md rounded-xl border border-slate-700 bg-slate-900 p-4 text-xs shadow-2xl">
+    <Modal title="Upload 2D Battlemap & Auto-Detect Grid" busy={busy} onDismiss={onClose}>
+      <div className="mx-auto w-full max-w-md rounded-xl border border-slate-700 bg-slate-900 p-4 text-xs shadow-2xl">
         <div className="mb-3 flex items-center justify-between">
           <h2 className="text-sm font-bold text-amber-300">
             Upload 2D Battlemap & Auto-Detect Grid
           </h2>
-          <button type="button" onClick={onClose} className="text-slate-400 hover:text-white">
+          <button
+            type="button"
+            disabled={busy}
+            aria-label="Close"
+            onClick={onClose}
+            className="text-slate-400 hover:text-white"
+          >
             ✕
           </button>
         </div>
@@ -314,6 +328,7 @@ export function MapUploadModal({ open, onClose, onApplyMap }: MapUploadModalProp
           <div className="flex justify-end gap-2">
             <button
               type="button"
+              disabled={busy}
               onClick={onClose}
               className="rounded bg-slate-800 px-3 py-1.5 text-slate-300 hover:bg-slate-700"
             >
@@ -330,7 +345,7 @@ export function MapUploadModal({ open, onClose, onApplyMap }: MapUploadModalProp
           </div>
         </div>
       </div>
-    </div>
+    </Modal>
   );
 }
 
@@ -384,11 +399,17 @@ export function PhysicalRollModal({ request, onClose, onSubmitFaces }: PhysicalR
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
-      <div className="w-full max-w-sm rounded-xl border border-amber-500/50 bg-slate-900 p-4 text-xs shadow-2xl">
+    <Modal title="Physical Die-Face Entry" busy={busy} onDismiss={onClose}>
+      <div className="mx-auto w-full max-w-sm rounded-xl border border-amber-500/50 bg-slate-900 p-4 text-xs shadow-2xl">
         <div className="mb-2 flex items-center justify-between">
           <h2 className="text-sm font-bold text-amber-300">Physical Die-Face Entry</h2>
-          <button type="button" onClick={onClose} className="text-slate-400 hover:text-white">
+          <button
+            type="button"
+            disabled={busy}
+            aria-label="Close"
+            onClick={onClose}
+            className="text-slate-400 hover:text-white"
+          >
             ✕
           </button>
         </div>
@@ -445,6 +466,6 @@ export function PhysicalRollModal({ request, onClose, onSubmitFaces }: PhysicalR
           </div>
         </div>
       </div>
-    </div>
+    </Modal>
   );
 }

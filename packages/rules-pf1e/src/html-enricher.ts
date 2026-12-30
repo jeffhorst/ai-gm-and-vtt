@@ -1,4 +1,5 @@
 import type { AbilityScores, Actor, AttackEntry, Pf1eSize, VisionMode } from '@aigm/domain';
+import { slugify } from './slug.js';
 import type { Pf1eCompendiumRuleRow } from './types.js';
 
 export interface ParsedPf1eSpell {
@@ -166,14 +167,6 @@ function normalizeSize(raw: string | undefined): Pf1eSize {
     'Colossal',
   ];
   return sizes.find((s) => s.toLowerCase() === (raw ?? '').toLowerCase()) ?? 'Medium';
-}
-
-function slugify(value: string): string {
-  return value
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 48);
 }
 
 /**

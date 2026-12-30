@@ -312,6 +312,7 @@ describe('Phase 1 Integration: SQLite CommandEngine, Party Gear, .por Import, We
       campaignDbPath: join(dir, 'campaign.sqlite'),
       pf1eDbPath: join(dir, 'missing-pf1e.sqlite'),
       allowSoloFallback: false,
+      gmPassword: 'synthetic-only-password',
     });
 
     try {
@@ -319,7 +320,7 @@ describe('Phase 1 Integration: SQLite CommandEngine, Party Gear, .por Import, We
       const wsBase = address.replace('http://', 'ws://');
 
       // Login as GM + register 2 LAN players
-      const gmLogin = server.auth.login('gm', 'local-gm');
+      const gmLogin = server.auth.login('gm', 'synthetic-only-password');
       const dexUser = server.auth.registerUser({
         username: 'dexter_player',
         displayName: 'Jeff (Dexter)',

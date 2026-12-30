@@ -97,8 +97,9 @@ it('validates and imports private modules atomically with visibility, replay, un
     expect((await app.inject(`${root}/memory/search?q=Moonshard`)).json().hits).toEqual([]);
     engine.redo(campaignId, gm.id);
     expect((await app.inject(url)).json()).toEqual(stored);
-    engine.restoreCampaignJson(backup, gm.id);
-    expect((await app.inject(url)).json()).toEqual(stored);
+    expect(() => engine.restoreCampaignJson(backup, gm.id)).toThrow(/already exists/);
+    engine.restoreCampaignJson(backup, gm.id, 'copy');
+    expect((await app.inject(url.replace('/table/', '/copy/'))).json()).toEqual(stored);
   } finally {
     await srv.close();
   }

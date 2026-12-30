@@ -39,7 +39,7 @@ One authoritative TypeScript + Local SQLite engine serves three synchronized cli
 
 ## 3. Dual Local SQLite Storage Design
 
-1. **`data/campaign.sqlite` (Read/Write, WAL Mode, Drizzle ORM — schema `0.3.0-phase2`)**:
+1. **`data/campaign.sqlite` (Read/Write, WAL Mode, SQLite migrations with a Drizzle mapping subset)**:
    - Stores all mutable campaign state across 28 tables (`users`, `sessions`, `campaigns`, `campaign_members`, `maps`, `scenes`, `encounter_blueprints`, `atlas_hexes`, `atlas_routes`, `actors`, `tokens`, `containers`, `items`, `party_treasury`, `loot_drops`, `npcs`, `quests`, `factions`, `combats`, `journals`, `chapters`, `channels`, `messages`, `domain_events`, `snapshots`, `audit_log`, plus `custom_compendium_entries` and `compendium_parsed_cache`).
    - All campaign-scoped entity tables use composite primary keys `(campaign_id, id)` so multiple campaigns and restored backups coexist cleanly in one SQLite file without ID collisions.
    - Kept lean so online backups (`sqlite.backup()`) and JSON export/restore stay fast and portable.
@@ -86,7 +86,7 @@ One authoritative TypeScript + Local SQLite engine serves three synchronized cli
 
 ## 6. Docked 2D VTT Client Architecture (`apps/web`)
 
-- **Single Source of Truth**: All persistent table mutations flow through `POST /api/campaigns/:id/commands`, `/rules/*`, `/maps`, `/spawn-monster`, or `/import/por`; the browser subscribes to `GET /ws/campaigns/:id?sinceSeq=<revision>` with debounced state refreshes so no client ever forks campaign state.
+- **Single Source of Truth**: All persistent table mutations flow through `POST /api/campaigns/:id/commands`, `/rules/*`, `/maps`, `/spawn-monster`, or `/import/por`; the browser subscribes to `GET /ws/campaigns/:id?sinceSeq=<stream.seq>&generation=<stream.generation>` with debounced state refreshes. The snapshot revision can decrease during undo. See [safety and recovery](SAFETY.md) for action receipts and stream semantics.
 - **2D Rendering Layer (`apps/web/src/vtt/BattlemapCanvas.tsx`)**: PixiJS v8 WebGL/Canvas2D renderer with auto-fit initial framing, pan/zoom, square/hex grids, paint annotations, 2D AoE templates, PF1e dynamic lighting circles, walls/doors/secret doors, portraits via `/api/assets/:assetId`, HP bars, active-turn halos, and 2D raycast LOS vision polygon fog masking.
 - **Overland & Docked Panels (`apps/web/src/components/`)**: SVG cartographic `AtlasHexView`, live-computed `CharacterSheetPanel`, `PartyGearPanel`, `NpcDirectoryPanel`, `QuestsPanel`, `CombatTrackerPanel`, `CompendiumPanel`, `ChatVoicePanel` (Web Speech STT + per-NPC `VoiceTtsController`), `AiGmPanel`, and `ImportModals` (`.por`, map auto-grid upload, physical die-face entry).
 - **GM ↔ Player Perspective Preview**: `GET /api/campaigns/:id/state?viewAs=player&actorId=<pcId>` allows a solo GM to verify server-enforced visibility masking (hiding `gm_only` tokens, unrevealed secret doors, and NPC GM secrets while preserving `actor:<pcId>` private relic channels).
@@ -104,9 +104,23 @@ One authoritative TypeScript + Local SQLite engine serves three synchronized cli
 
 ## 8. Long-Horizon Campaign Memory & Overland Hex Play (Phase 5)
 
-- **Visibility-Scoped Episodic FTS5 Index (`campaign_memory_fts`, schema `0.4.0-phase5`)**: `CampaignMemoryService` indexes compacted chapters, journals/handouts, quests, NPCs (splitting `publicSummary` as `party` and `gmSecrets` as `gm_only`), Atlas hexes, faction clocks, and messages (including `actor:<id>` private whispers), enforcing `canViewerSee` on every recall query.
+- **Visibility-Scoped Episodic FTS5 Index (`campaign_memory_fts`)**: `CampaignMemoryService` indexes compacted chapters, journals/handouts, quests, NPCs (splitting `publicSummary` as `party` and `gmSecrets` as `gm_only`), Atlas hexes, faction clocks, and messages (including `actor:<id>` private whispers), enforcing `canViewerSee` on every recall query.
 - **Chapter Compaction (`chapter.compact`)**: Compacts `domain_events` ranges into concise `ChapterSummary` records surfaced in `buildLiveSceneSnapshot().chapters` and `ChroniclePanel`, keeping long multi-session campaigns crisp inside LLM/MCP context budgets.
 - **PF1e Overland Hex Travel & Recovery (`packages/rules-pf1e/src/overland.ts` + `party.rest`)**: Deterministic axial hex distance, PF1e terrain movement multipliers, half-speed Survival foraging & rations, weather/encounter triggers, Faction Clock ticks, and PF1e `8h`/`24h` rest recovery (`1×`/`2×` level natural HP healing, daily resource reset, prepared spell restoration).
 
 
 
+
+## Campaign persistence and synchronization
+
+The SQL migrations in `apps/server/src/db/sqlite.ts` own the schema. Drizzle maps a subset of tables. SQL also manages module packages, operation receipts, search and migration bookkeeping. Revision 1 adopts the legacy schema and adds missing campaign columns. Revision 2 tracks whether each campaign's memory index is current. The startup transaction checks the ledger and critical schema objects before committing. The health endpoint reports the ledger version independently of the application phase.
+
+Memory queries filter scopes in SQLite before ranking and limiting. A trigger invalidates the derived index in the same transaction as searchable events, undo and redo. The first query rebuilds missing rows. When adding a searchable event, extend the trigger in a new migration. Token movement updates the campaign header and one token projection while preserving full snapshots. Undo, redo and state imports still rebuild projections.
+
+The browser stream hook reconnects from a projected snapshot. The server reads up to 128 raw events per page and advances through hidden rows. WebSocket delivery switches to live events after draining the initial range and intervening commits. A slow or failed connection may need a fresh snapshot. For bounded HTTP reads use `GET /api/campaigns/<id>/events?sinceSeq=0&limit=128`. Carry the returned `through` watermark forward and use `nextSeq` as the next `sinceSeq` until they match. Empty visible pages can still advance the cursor. Omitting the limit preserves the legacy full response.
+
+Tactical hexes use pointy tops and alternating row offsets. Their origin, scale and persisted world coordinates are unchanged. Square grids retain their diagonal rules. The overland atlas uses its own coordinates.
+
+## Repeatable performance checks
+
+After building, run `node scripts/profile-campaign.mjs 10000 1 5` for 10,000 moves, one synthetic actor and five in-process event subscribers. The harness uses a temporary disk database, validates moves, catch-up order, undo, redo and backup reopening, then removes the scratch files. Large actor counts multiply full snapshot storage. For short runs use `100 100 1` or `100 500 5`. Subscribers measure local delivery only. The browser smoke drill measures board construction time in development and checks that chat skips redraw while movement redraws.

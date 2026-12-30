@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { importHeroLabPor } from './por-importer.js';
+import { importHeroLabPor, readZipEntries } from './por-importer.js';
 import { parseXmlSafe } from './xml-safe.js';
 
 describe('Hero Lab .por pure-Node XXE-safe importer', () => {
@@ -79,4 +79,22 @@ describe('Hero Lab .por pure-Node XXE-safe importer', () => {
     expect(bundle.starterChannels[0]?.name).toContain('Pale Signet');
     expect(bundle.starterChannels[0]?.visibility).toBe(`actor:${bundle.primaryActor.id}`);
   });
+});
+
+it('rejects invalid, encrypted and oversized archive entries before import', () => {
+  const zip = readFileSync(resolve(import.meta.dirname, '../../../Dexter1.por'));
+  const end = zip.lastIndexOf(Buffer.from('504b0506', 'hex'));
+  const cd = zip.readUInt32LE(end + 16);
+  for (const [pos, value] of [
+    [cd + 24, 0x40000000],
+    [cd + 24, 1],
+    [cd + 16, 0],
+    [cd + 42, 0xfffffffe],
+    [cd + 8, 1],
+    [end + 10, 5000],
+  ] as const) {
+    const bad = Buffer.from(zip);
+    bad.writeUInt32LE(value, pos);
+    expect(() => readZipEntries(bad)).toThrow(/archive|limit|encrypted|ZIP/i);
+  }
 });

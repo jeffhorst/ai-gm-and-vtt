@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import {
+  AI_GM_TOOL_CATALOG,
   type AiGmBackendPort,
   AiGmOrchestrator,
   AiGmToolExecutor,
@@ -9,12 +10,14 @@ import {
   type PlayerActionItem,
   type ToolExecutionResult,
   type ToolTraceEntry,
+  supportsActionReceipt,
 } from '@aigm/ai-gm';
+import { TABLE_EVENTS } from '@aigm/domain';
 import type { CampaignState, DomainEvent, PendingRollRequest, ViewerContext } from '@aigm/domain';
-import { monsterBlueprintToActor } from '@aigm/rules-pf1e';
 import type { Pf1eCompendiumService } from '../compendium/pf1e-compendium-service.js';
 import type { CommandEngine } from '../engine/command-engine.js';
 import type { CampaignMemoryService, MemoryEntityType } from '../memory/campaign-memory-service.js';
+import { spawnMonster } from '../operations/spawn.js';
 
 export type SignalListener = (campaignId: string, signal: EphemeralVttSignal) => void;
 
@@ -95,7 +98,11 @@ export class VttAiService implements AiGmBackendPort {
 
   broadcastSignal(campaignId: string, signal: EphemeralVttSignal): void {
     for (const fn of this.signalListeners) {
-      fn(campaignId, signal);
+      try {
+        fn(campaignId, signal);
+      } catch {
+        console.warn('Signal listener failed', signal.kind);
+      }
     }
   }
 
@@ -104,21 +111,28 @@ export class VttAiService implements AiGmBackendPort {
     return this.engine.getCampaignState(campaignId, gmViewer);
   }
 
+  atomic<T>(run: () => T): T {
+    return this.engine.atomic(run);
+  }
+
   dispatchCommand(
     campaignId: string,
     type: string,
     payload: Record<string, unknown>,
     opPrefix = 'ai',
   ): { revision: number; event: DomainEvent; state: CampaignState } {
-    const receipt = this.engine.dispatch({
-      commandId: `cmd-${randomUUID().slice(0, 10)}`,
-      opId: `${opPrefix}-${Date.now()}-${randomUUID().slice(0, 6)}`,
-      campaignId,
-      type,
-      payload,
-      issuedBy: { userId: this.gmUserId, role: 'gm', actorId: null },
-      issuedAt: new Date().toISOString(),
-    });
+    const receipt = this.engine.dispatch(
+      {
+        commandId: `cmd-${randomUUID().slice(0, 10)}`,
+        opId: `${opPrefix}-${Date.now()}-${randomUUID().slice(0, 6)}`,
+        campaignId,
+        type,
+        payload,
+        issuedBy: { userId: this.gmUserId, role: 'gm', actorId: null },
+        issuedAt: new Date().toISOString(),
+      },
+      'ai',
+    );
     return {
       revision: receipt.revision,
       event: receipt.event,
@@ -128,50 +142,18 @@ export class VttAiService implements AiGmBackendPort {
 
   spawnCompendiumMonster(
     campaignId: string,
-    params: {
-      compendiumSlug: string;
-      sceneId: string;
-      x: number;
-      y: number;
-      label?: string;
-      visibility?: 'gm_only' | 'party';
-    },
-  ): { actorId: string; tokenId: string; state: CampaignState } {
-    const bp = this.compendium.getParsedMonsterBlueprint(params.compendiumSlug);
-    if (!bp) {
-      throw new Error(`Compendium monster not found: ${params.compendiumSlug}`);
-    }
-    const suffix = randomUUID().slice(0, 6);
-    const actorId = `actor-m-${suffix}`;
-    const tokenId = `tok-m-${suffix}`;
-    const vis = params.visibility ?? 'party';
-    const actor = {
-      ...monsterBlueprintToActor(bp, { campaignId, actorId, visibility: vis }),
-      name: params.label ?? bp.name,
-    };
-
-    this.dispatchCommand(campaignId, 'actor.upsert', { actor }, 'ai-spawn-actor');
-    const tokRes = this.dispatchCommand(
+    params: Parameters<AiGmBackendPort['spawnCompendiumMonster']>[1],
+  ) {
+    const { actorId, tokenId } = spawnMonster(
+      this.engine,
+      this.compendium,
       campaignId,
-      'token.spawn',
-      {
-        token: {
-          id: tokenId,
-          sceneId: params.sceneId,
-          actorId,
-          label: actor.name,
-          x: params.x,
-          y: params.y,
-          elevationFt: 0,
-          sizeSquares: actor.size === 'Large' ? 2 : actor.size === 'Huge' ? 3 : 1,
-          rotationDeg: 0,
-          playerControl: false,
-          visibility: vis,
-        },
-      },
-      'ai-spawn-tok',
+      this.gmUserId,
+      params,
+      `ai-spawn-${randomUUID()}`,
+      'ai',
     );
-    return { actorId, tokenId, state: tokRes.state };
+    return { actorId, tokenId, state: this.getCampaignState(campaignId) };
   }
 
   searchCompendium(query: string, filters?: { category?: string; limit?: number }) {
@@ -295,7 +277,7 @@ export class VttAiService implements AiGmBackendPort {
 
   queueApproval(approval: PendingToolApproval): void {
     const list = this.approvalsByCampaign.get(approval.campaignId) ?? [];
-    list.push(approval);
+    list.push({ ...approval, proposedSeq: this.engine.streamHead(approval.campaignId).seq });
     this.approvalsByCampaign.set(approval.campaignId, list);
   }
 
@@ -311,14 +293,19 @@ export class VttAiService implements AiGmBackendPort {
     const list = this.approvalsByCampaign.get(campaignId) ?? [];
     const idx = list.findIndex((a) => a.id === approvalId);
     if (idx < 0) {
-      throw new Error(`Approval not found: ${approvalId}`);
+      throw Object.assign(new Error('Approval not found.'), { statusCode: 404 });
     }
     const existing = list[idx];
-    if (!existing) throw new Error(`Approval not found: ${approvalId}`);
+    if (!existing) throw Object.assign(new Error('Approval not found.'), { statusCode: 404 });
     if (existing.status !== 'pending') {
       return { approval: existing };
     }
 
+    if (decision === 'approve' && existing.proposedSeq !== this.engine.streamHead(campaignId).seq) {
+      throw Object.assign(new Error('Campaign changed. Reject and regenerate the proposal.'), {
+        statusCode: 409,
+      });
+    }
     const updated: PendingToolApproval = {
       ...existing,
       status: decision === 'approve' ? 'approved' : 'rejected',
@@ -337,23 +324,56 @@ export class VttAiService implements AiGmBackendPort {
       autonomyMode: 'autonomous',
       bypassApproval: true,
     });
-    return { approval: updated, execution };
+    const resolved = { ...updated, executionOk: execution.ok, executionSummary: execution.summary };
+    list[idx] = resolved;
+    return { approval: resolved, execution };
   }
 
   executeTool(params: {
+    operation?: { id: string; userId: string };
     campaignId: string;
     toolName: string;
     args: Record<string, unknown>;
     autonomyMode?: GmAutonomyMode;
   }): ToolExecutionResult {
-    return this.executor.execute(params);
+    const { operation, ...input } = params;
+    const tool = AI_GM_TOOL_CATALOG.find((t) => t.name === input.toolName);
+    if (
+      !operation ||
+      !tool ||
+      !supportsActionReceipt(tool) ||
+      (input.autonomyMode && input.autonomyMode !== 'autonomous')
+    ) {
+      return this.executor.execute(input);
+    }
+    // An executor converts errors to results. Rethrow failures inside the
+    // transaction so earlier effects cannot be committed on a failed tool.
+    let failure: ToolExecutionResult | undefined;
+    try {
+      return this.engine.resolveOnce(
+        input.campaignId,
+        operation.id,
+        { userId: operation.userId, input },
+        () => {
+          const result = this.executor.execute(input);
+          if (!result.ok) {
+            failure = result;
+            throw new Error('Tool action failed.');
+          }
+          return result;
+        },
+      );
+    } catch (error) {
+      if (failure) return failure;
+      throw error;
+    }
   }
 
   private captureDomainEventToInbox(campaignId: string, event: DomainEvent): void {
     // Skip AI-issued internal commands so the AI does not echo back to itself
-    if (event.opId.startsWith('ai-') || event.opId.startsWith('seed-')) return;
+    if (event.origin === 'ai' || event.origin === 'seed') return;
 
-    if (event.type === 'message.posted') {
+    if (event.type === TABLE_EVENTS.chat) {
       const p = event.payload as {
         senderName?: string;
         senderActorId?: string | null;
@@ -369,7 +389,7 @@ export class VttAiService implements AiGmBackendPort {
           payload: event.payload,
         });
       }
-    } else if (event.type === 'token.moved') {
+    } else if (event.type === TABLE_EVENTS.move) {
       const p = event.payload as { tokenId?: string; x?: number; y?: number };
       this.enqueuePlayerAction(campaignId, {
         kind: 'token_move',
@@ -378,14 +398,20 @@ export class VttAiService implements AiGmBackendPort {
         summary: event.uiAttention?.summary ?? `Moved token ${p.tokenId ?? ''}`,
         payload: event.payload,
       });
-    } else if (event.type === 'rules.roll_recorded') {
-      const p = event.payload as { mode?: string; summary?: string; actorId?: string | null };
+    } else if (event.type === TABLE_EVENTS.roll) {
+      const p = event.payload as {
+        details?: { requestId?: string };
+        mode?: string;
+        summary?: string;
+        actorId?: string | null;
+      };
       // Clear fulfilled physical roll request if matching
       if (p.mode === 'physical') {
         const current = this.pendingRollsByCampaign.get(campaignId) ?? [];
-        if (current.length > 0) {
-          this.pendingRollsByCampaign.set(campaignId, current.slice(1));
-        }
+        this.pendingRollsByCampaign.set(
+          campaignId,
+          current.filter((r) => r.requestId !== p.details?.requestId || r.actorId !== p.actorId),
+        );
       }
       this.enqueuePlayerAction(campaignId, {
         kind: p.mode === 'physical' ? 'physical_roll' : 'roll',

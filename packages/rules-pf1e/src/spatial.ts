@@ -10,10 +10,43 @@ export interface Point2D {
   readonly y: number;
 }
 
+// Retain the original board scale and odd-row offsets, including negative rows.
+export function hexMetrics(grid: GridState) {
+  const radius = grid.cellSizePx * 0.55;
+  return { radius, width: Math.sqrt(3) * radius, stride: 1.5 * radius };
+}
+export function hexVertices(cell: GridCell, grid: GridState) {
+  const { x, y } = gridCellToCenterPixel(cell, grid);
+  const { radius } = hexMetrics(grid);
+  const points: number[] = [];
+  for (let k = 0; k < 6; k++) {
+    const angle = ((60 * k - 30) * Math.PI) / 180;
+    points.push(x + radius * Math.cos(angle), y + radius * Math.sin(angle));
+  }
+  return points;
+}
+
 /**
  * Converts world pixel coordinates to 0-indexed grid cell coordinates.
  */
 export function pixelToGridCell(point: Point2D, grid: GridState): GridCell {
+  if (grid.type === 'hex') {
+    const { width, stride } = hexMetrics(grid);
+    const top = Math.floor((point.y - grid.offsetY) / stride);
+    // A pointy hex is the Voronoi cell of its center. Only the nearest
+    // center in each of the two bracketing rows can win.
+    const candidate = (row: number) => ({
+      row,
+      col: Math.round((point.x - grid.offsetX) / width - (row & 1) / 2) || 0,
+    });
+    const distance = (cell: GridCell) => {
+      const center = gridCellToCenterPixel(cell, grid);
+      return Math.hypot(point.x - center.x, point.y - center.y);
+    };
+    const a = candidate(top);
+    const b = candidate(top + 1);
+    return distance(a) <= distance(b) ? a : b;
+  }
   return {
     col: Math.floor((point.x - grid.offsetX) / grid.cellSizePx),
     row: Math.floor((point.y - grid.offsetY) / grid.cellSizePx),
@@ -24,6 +57,13 @@ export function pixelToGridCell(point: Point2D, grid: GridState): GridCell {
  * Converts a grid cell to its center pixel coordinate.
  */
 export function gridCellToCenterPixel(cell: GridCell, grid: GridState): Point2D {
+  if (grid.type === 'hex') {
+    const { width, stride } = hexMetrics(grid);
+    return {
+      x: grid.offsetX + (cell.col + (cell.row & 1) / 2) * width,
+      y: grid.offsetY + cell.row * stride,
+    };
+  }
   return {
     x: grid.offsetX + (cell.col + 0.5) * grid.cellSizePx,
     y: grid.offsetY + (cell.row + 0.5) * grid.cellSizePx,
@@ -42,6 +82,7 @@ export function measureGridDistanceFt(params: {
   fromElevationFt?: number;
   toElevationFt?: number;
   feetPerCell?: number;
+  gridType?: GridState['type'];
   diagonalRule?: DiagonalRuleMode;
 }): number {
   const {
@@ -53,6 +94,19 @@ export function measureGridDistanceFt(params: {
     diagonalRule = '5-10-5',
   } = params;
 
+  if (params.gridType === 'hex') {
+    const dq = to.col - Math.floor(to.row / 2) - (from.col - Math.floor(from.row / 2));
+    const dr = to.row - from.row;
+    const steps = Math.max(Math.abs(dq), Math.abs(dr), Math.abs(dq + dr));
+    return measureGridDistanceFt({
+      from: { col: 0, row: 0 },
+      to: { col: steps, row: 0 },
+      fromElevationFt,
+      toElevationFt,
+      feetPerCell,
+      diagonalRule,
+    });
+  }
   const dx = Math.abs(to.col - from.col);
   const dy = Math.abs(to.row - from.row);
   const dz = Math.round(Math.abs(toElevationFt - fromElevationFt) / feetPerCell);
@@ -137,12 +191,14 @@ export function isFlankingTarget(params: {
     from: atkCell,
     to: tgtCell,
     feetPerCell: grid.feetPerCell,
+    gridType: grid.type,
     diagonalRule: grid.diagonalRule,
   });
   const allyDist = measureGridDistanceFt({
     from: allyCell,
     to: tgtCell,
     feetPerCell: grid.feetPerCell,
+    gridType: grid.type,
     diagonalRule: grid.diagonalRule,
   });
 
@@ -183,6 +239,7 @@ export function provokesAooOnMove(params: {
     from: fromCell,
     to: threatCell,
     feetPerCell: grid.feetPerCell,
+    gridType: grid.type,
     diagonalRule: grid.diagonalRule,
   });
 
@@ -200,6 +257,7 @@ export function computeAoeCells(params: {
   radiusFt: number;
   directionDeg?: number;
   feetPerCell?: number;
+  gridType?: GridState['type'];
   diagonalRule?: DiagonalRuleMode;
 }): GridCell[] {
   const {
@@ -222,27 +280,30 @@ export function computeAoeCells(params: {
       const distFt = measureGridDistanceFt({
         from: origin,
         to: candidate,
+        gridType: params.gridType,
         feetPerCell,
         diagonalRule,
       });
 
       if (distFt > radiusFt) continue;
+      const x = params.gridType === 'hex' ? dc + ((candidate.row & 1) - (origin.row & 1)) / 2 : dc;
+      const y = params.gridType === 'hex' ? (dr * Math.sqrt(3)) / 2 : dr;
 
       if (shape === 'burst' || shape === 'emanation') {
         cells.push(candidate);
       } else if (shape === 'cone') {
         if (dc === 0 && dr === 0) continue;
-        const mag = Math.hypot(dc, dr);
-        const dot = (dc * dirX + dr * dirY) / mag;
+        const mag = Math.hypot(x, y);
+        const dot = (x * dirX + y * dirY) / mag;
         // 90-degree PF1e quarter-circle cone -> cos(45 deg) ~= 0.707
         if (dot >= Math.SQRT1_2 - 0.01) {
           cells.push(candidate);
         }
       } else if (shape === 'line') {
         if (dc === 0 && dr === 0) continue;
-        const proj = dc * dirX + dr * dirY;
+        const proj = x * dirX + y * dirY;
         if (proj <= 0) continue;
-        const perpDist = Math.abs(dc * -dirY + dr * dirX);
+        const perpDist = Math.abs(x * -dirY + y * dirX);
         if (perpDist <= 0.55) {
           cells.push(candidate);
         }

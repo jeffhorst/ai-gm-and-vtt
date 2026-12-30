@@ -257,6 +257,7 @@ export function buildLiveSceneSnapshot(params: {
           fromElevationFt: tok.elevationFt,
           toElevationFt: other.elevationFt,
           feetPerCell: grid.feetPerCell,
+          gridType: grid.type,
           diagonalRule: grid.diagonalRule,
         });
         const los = activeScene

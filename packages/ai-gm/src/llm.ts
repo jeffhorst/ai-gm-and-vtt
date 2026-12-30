@@ -9,7 +9,13 @@ import {
   type ToolExecutionResult,
 } from './tools.js';
 
+function providerSignal(parent?: AbortSignal) {
+  const deadline = AbortSignal.timeout(45000);
+  return parent ? AbortSignal.any([parent, deadline]) : deadline;
+}
+
 export interface LlmTextRequest {
+  readonly signal?: AbortSignal;
   readonly tier: 'fast' | 'primary';
   readonly systemPrompt: string;
   readonly userPrompt: string;
@@ -39,6 +45,7 @@ export interface LlmProviderAdapter {
   generateWithTools?(params: {
     tier: 'fast' | 'primary';
     systemPrompt: string;
+    signal?: AbortSignal;
     messages: readonly LlmChatMessage[];
     tools: readonly AiGmToolDescriptor[];
   }): Promise<LlmTurnStepResponse>;
@@ -66,6 +73,7 @@ export class GeminiLlmAdapter implements LlmProviderAdapter {
 
   async generateText(req: LlmTextRequest): Promise<string> {
     const res = await this.generateWithTools({
+      signal: req.signal,
       tier: req.tier,
       systemPrompt: req.systemPrompt,
       messages: [{ role: 'user', content: req.userPrompt }],
@@ -77,6 +85,7 @@ export class GeminiLlmAdapter implements LlmProviderAdapter {
   async generateWithTools(params: {
     tier: 'fast' | 'primary';
     systemPrompt: string;
+    signal?: AbortSignal;
     messages: readonly LlmChatMessage[];
     tools: readonly AiGmToolDescriptor[];
   }): Promise<LlmTurnStepResponse> {
@@ -106,12 +115,13 @@ export class GeminiLlmAdapter implements LlmProviderAdapter {
     }
 
     const res = await fetch(url, {
+      signal: providerSignal(params.signal),
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(body),
     });
     if (!res.ok) {
-      throw new Error(`Gemini API error (HTTP ${res.status}): ${await res.text()}`);
+      throw new Error(`Gemini API error (HTTP ${res.status})`);
     }
     const json = (await res.json()) as {
       candidates?: Array<{
@@ -166,6 +176,7 @@ export class OpenAiLlmAdapter implements LlmProviderAdapter {
 
   async generateText(req: LlmTextRequest): Promise<string> {
     const res = await this.generateWithTools({
+      signal: req.signal,
       tier: req.tier,
       systemPrompt: req.systemPrompt,
       messages: [{ role: 'user', content: req.userPrompt }],
@@ -177,6 +188,7 @@ export class OpenAiLlmAdapter implements LlmProviderAdapter {
   async generateWithTools(params: {
     tier: 'fast' | 'primary';
     systemPrompt: string;
+    signal?: AbortSignal;
     messages: readonly LlmChatMessage[];
     tools: readonly AiGmToolDescriptor[];
   }): Promise<LlmTurnStepResponse> {
@@ -206,6 +218,7 @@ export class OpenAiLlmAdapter implements LlmProviderAdapter {
     }
 
     const res = await fetch(`${baseUrl}/chat/completions`, {
+      signal: providerSignal(params.signal),
       method: 'POST',
       headers: {
         'content-type': 'application/json',
@@ -214,7 +227,7 @@ export class OpenAiLlmAdapter implements LlmProviderAdapter {
       body: JSON.stringify(body),
     });
     if (!res.ok) {
-      throw new Error(`OpenAI API error (HTTP ${res.status}): ${await res.text()}`);
+      throw new Error(`OpenAI API error (HTTP ${res.status})`);
     }
 
     const json = (await res.json()) as {
@@ -299,6 +312,7 @@ export class AiGmOrchestrator {
     role?: GmRoleId;
     autonomyMode?: GmAutonomyMode;
     tier?: 'fast' | 'primary';
+    signal?: AbortSignal;
     maxSteps?: number;
   }): Promise<RunAiTurnResult> {
     const {
@@ -338,10 +352,14 @@ export class AiGmOrchestrator {
     let finalNarration = '';
     let stepsExecuted = 0;
 
+    const deadline = AbortSignal.timeout(120000);
+    const signal = params.signal ? AbortSignal.any([params.signal, deadline]) : deadline;
     for (let step = 0; step < maxSteps; step += 1) {
+      signal.throwIfAborted();
       stepsExecuted += 1;
       const response = adapter.generateWithTools
         ? await adapter.generateWithTools({
+            signal,
             tier,
             systemPrompt,
             messages,
@@ -349,6 +367,7 @@ export class AiGmOrchestrator {
           })
         : {
             text: await adapter.generateText({
+              signal,
               tier,
               systemPrompt,
               userPrompt: messages[messages.length - 1]?.content ?? playerInput,
@@ -356,6 +375,7 @@ export class AiGmOrchestrator {
             toolCalls: [],
           };
 
+      signal.throwIfAborted();
       if (response.text) {
         finalNarration = response.text;
       }
