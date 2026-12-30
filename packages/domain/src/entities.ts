@@ -43,7 +43,20 @@ export const ArmorClassSummarySchema = z.object({
 });
 export type ArmorClassSummary = z.infer<typeof ArmorClassSummarySchema>;
 
+const SaveComponentsSchema = z.object({
+  class: z.number().int(),
+  ability: z.number().int(),
+  resistance: z.number().int(),
+});
+
 export const SavingThrowsSchema = z.object({
+  components: z
+    .object({
+      fort: SaveComponentsSchema.optional(),
+      ref: SaveComponentsSchema.optional(),
+      will: SaveComponentsSchema.optional(),
+    })
+    .optional(),
   fort: z.number().int().default(0),
   ref: z.number().int().default(0),
   will: z.number().int().default(0),
@@ -68,6 +81,8 @@ export const SkillEntrySchema = z.object({
   ranks: z.number().int().min(0).default(0),
   ability: z.enum(['str', 'dex', 'con', 'int', 'wis', 'cha']).default('int'),
   classSkill: z.boolean().default(false),
+  armorCheckPenalty: z.number().int().nonpositive().optional(),
+  abilityBonus: z.number().int().optional(),
   situational: z.string().default(''),
 });
 export type SkillEntry = z.infer<typeof SkillEntrySchema>;
@@ -155,6 +170,17 @@ export const ActorSchema = z.object({
   kind: ActorKindSchema,
   ownerActorId: EntityIdSchema.nullable().default(null),
   race: z.string().default(''),
+  personal: z
+    .object({
+      gender: z.string().optional(),
+      age: z.string().optional(),
+      height: z.string().optional(),
+      weight: z.string().optional(),
+      hair: z.string().optional(),
+      skin: z.string().optional(),
+      eyes: z.string().optional(),
+    })
+    .optional(),
   alignment: z.string().default('N'),
   classSummary: z.string().default(''),
   level: z.number().int().min(0).default(1),
@@ -164,6 +190,16 @@ export const ActorSchema = z.object({
   speedFt: z.number().int().min(0).default(30),
   hpCurrent: z.number().int(),
   hpMax: z.number().int().positive(),
+  hpTemp: z.number().int().nonnegative().optional(),
+  hpRolls: z
+    .array(
+      z.object({
+        level: z.number().int().positive(),
+        roll: z.number().int().positive(),
+        favoredHp: z.number().int().nonnegative().optional(),
+      }),
+    )
+    .optional(),
   ac: ArmorClassSummarySchema.default({}),
   saves: SavingThrowsSchema.default({}),
   bab: z.number().int().default(0),
@@ -173,6 +209,8 @@ export const ActorSchema = z.object({
   casterLevel: z.number().int().min(0).default(0),
   concentrationMod: z.number().int().default(0),
   abilities: AbilityScoresSchema,
+  baseAbilities: AbilityScoresSchema.partial().optional(),
+  racialAbilityChoice: AbilityScoresSchema.keyof().optional(),
   attacks: z.array(AttackEntrySchema).default([]),
   skills: z.array(SkillEntrySchema).default([]),
   feats: z.array(z.string()).default([]),

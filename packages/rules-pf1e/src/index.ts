@@ -3,6 +3,7 @@ export * from './dice.js';
 export * from './stacking.js';
 export * from './conditions.js';
 export * from './sheet-engine.js';
+export * from './skill-catalog.js';
 export * from './actions.js';
 export * from './spatial.js';
 export * from './lighting.js';

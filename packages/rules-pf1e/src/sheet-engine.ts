@@ -1,7 +1,48 @@
-import type { Actor, Container, InventoryItem } from '@aigm/domain';
+import type { Actor, Container, InventoryItem, SkillEntry } from '@aigm/domain';
 import { getConditionModifiers } from './conditions.js';
 import { abilityModifier, stackTypedTerms } from './stacking.js';
 import type { ModifierTerm, TypedModifierInput } from './types.js';
+
+type Ability = keyof Actor['abilities'];
+
+export function maxHpBreakdown(actor: Pick<Actor, 'hpRolls' | 'hpMax' | 'abilities' | 'level'>) {
+  const rolls = actor.hpRolls ?? [];
+  const con = abilityModifier(actor.abilities.con);
+  const rollTotal = rolls.reduce((sum, entry) => sum + entry.roll, 0);
+  const complete = rolls.length === actor.level && rolls.every((entry, i) => entry.level === i + 1);
+  const favored =
+    complete && rolls.every((entry) => entry.favoredHp !== undefined)
+      ? rolls.reduce((sum, entry) => sum + (entry.favoredHp ?? 0), 0)
+      : undefined;
+  const constitution = con * actor.level;
+  const other = actor.hpMax - rollTotal - constitution - (favored ?? 0);
+  return { rolls, con, constitution, favored, other, complete };
+}
+const racialAdjustments: Record<string, Partial<Record<Ability, number>>> = {
+  catfolk: { dex: 2, cha: 2, wis: -2 },
+  dwarf: { con: 2, wis: 2, cha: -2 },
+  elf: { dex: 2, int: 2, con: -2 },
+  gnome: { con: 2, cha: 2, str: -2 },
+  halfling: { dex: 2, cha: 2, str: -2 },
+};
+
+// Imported scores already include racial modifiers. Break them out without
+// applying them again to the scores used by skills, saves, or combat.
+export function abilityAdjustments(actor: Actor, key: Ability) {
+  const base = actor.baseAbilities?.[key];
+  const race = actor.race.trim().toLowerCase();
+  const racial = actor.racialAbilityChoice
+    ? actor.racialAbilityChoice === key
+      ? 2
+      : 0
+    : (racialAdjustments[race]?.[key] ?? 0);
+  if (base === undefined) return [];
+  const other = actor.abilities[key] - base - racial;
+  return [
+    { label: `${actor.race} (racial)`, value: racial },
+    { label: racial ? 'Other adjustments' : 'Net adjustment', value: other },
+  ].filter((term) => term.value !== 0);
+}
 
 export interface ActiveBuffInput {
   readonly id: string;
@@ -16,6 +57,51 @@ export interface ActiveBuffInput {
 export interface EffectiveStatBreakdown {
   readonly total: number;
   readonly terms: readonly ModifierTerm[];
+}
+
+export function racialSkillSource(actor: Actor, skill: string) {
+  const race = actor.race.trim().toLowerCase();
+  if (race === 'catfolk' && ['perception', 'stealth', 'survival'].includes(skill)) {
+    const replaced = [...actor.traits, ...actor.specialAbilities].some((name) =>
+      /^(cat['’]s claws|clever cat|curiosity)\b/i.test(name),
+    );
+    if (!replaced) return 'Natural Hunter';
+  }
+  if (skill === 'perception' && ['elf', 'half-elf', 'gnome', 'halfling'].includes(race))
+    return 'Keen Senses';
+  if (race === 'halfling' && ['climb', 'acrobatics'].includes(skill)) return 'Sure-Footed';
+  if (race === 'half-orc' && skill === 'intimidate') return 'Intimidating';
+}
+
+/** Explain the imported total, then include the same live modifiers as the roll. */
+export function skillBreakdown(actor: Actor, skill: SkillEntry, live: EffectiveStatBreakdown) {
+  const name = skill.name.toLowerCase();
+  const terms = [
+    {
+      label: `${skill.ability.toUpperCase()} modifier`,
+      value: skill.abilityBonus ?? abilityModifier(actor.abilities[skill.ability]),
+    },
+    { label: 'Ranks', value: skill.ranks },
+  ];
+  if (skill.classSkill && skill.ranks > 0) terms.push({ label: 'Class skill', value: 3 });
+  if (skill.armorCheckPenalty)
+    terms.push({ label: 'Armor check penalty', value: skill.armorCheckPenalty });
+  if (name === 'disable device') {
+    const trapfinding = actor.specialAbilities.find((s) => /^Trapfinding \+\d+/i.test(s));
+    const bonus = Number(trapfinding?.match(/\+(\d+)/)?.[1]);
+    if (bonus) terms.push({ label: 'Trapfinding', value: bonus });
+  }
+  let remaining = skill.total - terms.reduce((sum, term) => sum + term.value, 0);
+  const racial = racialSkillSource(actor, name);
+  if (racial && remaining >= 2) {
+    terms.push({ label: `${racial} (racial)`, value: 2 });
+    remaining -= 2;
+  }
+  if (remaining) terms.push({ label: 'Other sheet modifiers', value: remaining });
+  for (const term of live.terms) {
+    if (term.applied && term.value) terms.push({ label: term.label, value: term.value });
+  }
+  return { terms, total: skill.total + live.total };
 }
 
 export interface EffectiveActorStats {
@@ -100,7 +186,8 @@ export function computeEncumbrance(params: {
   const mediumMaxLb =
     actor.abilities.str === 10 && carryingMultiplier === 3 ? 198 : Math.floor((heavyMaxLb * 2) / 3);
 
-  let carriedWeightLb = 0;
+  // Personal coins weigh 50 to the pound. Party funds aren't carried here.
+  let carriedWeightLb = Object.values(actor.currency).reduce((sum, n) => sum + n, 0) / 50;
   let ignoredContainerWeightLb = 0;
 
   for (const item of actorItems) {
@@ -291,18 +378,33 @@ export function computeEffectiveActorStats(
       active: b.active,
     }));
 
-  const buildSave = (label: string, baseVal: number): EffectiveStatBreakdown =>
-    stackTypedTerms([
-      {
-        label: `Base ${label}`,
-        value: baseVal,
-        bonusType: 'untyped',
-        sourceId: `save:${label.toLowerCase()}:base`,
+  const buildSave = (
+    key: 'fort' | 'ref' | 'will',
+    label: string,
+    ability: string,
+  ): EffectiveStatBreakdown => {
+    const parts = actor.saves.components?.[key];
+    const terms: TypedModifierInput[] = [];
+    function add(name: string, value: number, bonusType: TypedModifierInput['bonusType']) {
+      terms.push({
+        label: name,
+        value,
+        bonusType,
+        sourceId: `save:${key}:${bonusType}`,
         sourceLabel: 'Sheet',
-      },
-      ...saveBuffs,
-      ...condSave.modifiers,
-    ]);
+      });
+    }
+    if (parts) {
+      add(`Base ${label}`, parts.class, 'class');
+      add(ability, parts.ability, 'ability');
+      if (parts.resistance) add('Resistance', parts.resistance, 'resistance');
+      const other = actor.saves[key] - parts.class - parts.ability - parts.resistance;
+      if (other) add('Other sheet modifiers', other, 'untyped');
+    } else {
+      add(`Base ${label}`, actor.saves[key], 'untyped');
+    }
+    return stackTypedTerms([...terms, ...saveBuffs, ...condSave.modifiers]);
+  };
 
   const attackBuffs: TypedModifierInput[] = buffs
     .filter((b) => b.target === 'attack')
@@ -404,9 +506,9 @@ export function computeEffectiveActorStats(
       flatFooted: stackTypedTerms(ffAcInputs),
     },
     saves: {
-      fort: buildSave('Fortitude', actor.saves.fort),
-      ref: buildSave('Reflex', actor.saves.ref),
-      will: buildSave('Will', actor.saves.will),
+      fort: buildSave('fort', 'Fortitude', 'Constitution'),
+      ref: buildSave('ref', 'Reflex', 'Dexterity'),
+      will: buildSave('will', 'Will', 'Wisdom'),
     },
     attackModifier: stackTypedTerms([...attackBuffs, ...condAtk.modifiers]),
     skillModifier: stackTypedTerms([...skillBuffs, ...condSkill.modifiers]),

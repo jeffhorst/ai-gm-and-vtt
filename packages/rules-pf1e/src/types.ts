@@ -3,6 +3,7 @@ import type { LightKind } from '@aigm/domain';
 export const RULESET_ID = 'pf1e' as const;
 
 export type Pf1eBonusType =
+  | 'class'
   | 'untyped'
   | 'dodge'
   | 'circumstance'

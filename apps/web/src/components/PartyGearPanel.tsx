@@ -1,6 +1,7 @@
 import type { Actor, Container, CurrencyPurse, InventoryItem, LootDrop } from '@aigm/domain';
 import { computeEncumbrance } from '@aigm/rules-pf1e';
 import { useMemo, useState } from 'react';
+import { Modal } from './Modal.js';
 
 interface PartyGearPanelProps {
   readonly actors: readonly Actor[];
@@ -17,6 +18,8 @@ interface PartyGearPanelProps {
     targetContainerId: string | null,
   ) => void;
   readonly onConsumeItem: (itemId: string) => void;
+  readonly onAdjustQuantity: (itemId: string, delta: 1 | -1) => Promise<boolean>;
+  readonly onRemoveItem: (itemId: string, expectedQuantity: number) => Promise<boolean>;
   readonly onClaimLootItem: (
     dropId: string,
     itemId: string,
@@ -63,6 +66,32 @@ export function PartyGearPanel(props: PartyGearPanelProps) {
 
   const [selectedOwnerId, setSelectedOwnerId] = useState<string>(primaryPc?.id ?? 'PARTY_STASH');
   const [search, setSearch] = useState('');
+  const [removing, setRemoving] = useState<InventoryItem | null>(null);
+  const [pending, setPending] = useState<string | null>(null);
+
+  async function changeQuantity(item: InventoryItem, delta: 1 | -1) {
+    if (delta === -1 && item.quantity === 1) {
+      setRemoving(item);
+      return;
+    }
+    setPending(item.id);
+    try {
+      await props.onAdjustQuantity(item.id, delta);
+    } finally {
+      setPending(null);
+    }
+  }
+
+  async function removeStack() {
+    if (!removing) return;
+    setPending(removing.id);
+    try {
+      await props.onRemoveItem(removing.id, removing.quantity);
+    } finally {
+      setRemoving(null);
+      setPending(null);
+    }
+  }
 
   const effectiveOwnerId =
     selectedOwnerId === 'PARTY_STASH' || partyActors.some((a) => a.id === selectedOwnerId)
@@ -149,7 +178,6 @@ export function PartyGearPanel(props: PartyGearPanelProps) {
           <div className="min-w-0">
             <div className="truncate font-medium text-slate-100">
               {item.name}
-              {item.quantity > 1 && <span className="ml-1 text-amber-300">×{item.quantity}</span>}
               {item.charges !== null && (
                 <span className="ml-1 rounded bg-purple-900/60 px-1 py-0.5 text-[10px] text-purple-200">
                   {item.charges}
@@ -202,6 +230,43 @@ export function PartyGearPanel(props: PartyGearPanelProps) {
           </div>
         </div>
 
+        <div className="flex items-center gap-1.5 text-[11px]">
+          <span className="mr-1 text-slate-400">Qty</span>
+          <button
+            type="button"
+            aria-label={`Decrease ${item.name}`}
+            disabled={pending !== null || item.quantity === 0}
+            onClick={() => void changeQuantity(item, -1)}
+            className="size-7 rounded bg-slate-800 text-base text-slate-100 hover:bg-slate-700 disabled:opacity-40"
+          >
+            −
+          </button>
+          <output
+            aria-label={`Quantity of ${item.name}`}
+            className="min-w-6 text-center font-mono text-xs text-amber-200"
+          >
+            {item.quantity}
+          </output>
+          <button
+            type="button"
+            aria-label={`Increase ${item.name}`}
+            disabled={pending !== null}
+            onClick={() => void changeQuantity(item, 1)}
+            className="size-7 rounded bg-slate-800 text-base text-slate-100 hover:bg-slate-700 disabled:opacity-40"
+          >
+            +
+          </button>
+          <button
+            type="button"
+            aria-label={`Remove ${item.name}`}
+            disabled={pending !== null}
+            onClick={() => setRemoving(item)}
+            className="ml-auto rounded px-2 py-1.5 text-rose-300 hover:bg-rose-950 disabled:opacity-40"
+          >
+            Remove
+          </button>
+        </div>
+
         {/* 1-Click Transfer Selector */}
         <div className="flex items-center gap-1.5 text-[10px]">
           <span className="text-slate-500">Move to:</span>
@@ -214,7 +279,7 @@ export function PartyGearPanel(props: PartyGearPanelProps) {
                 onTransferItem(item.id, found.ownerId, found.containerId);
               }
             }}
-            className="flex-1 rounded border border-slate-800 bg-slate-900 px-1.5 py-0.5 text-[10px] text-slate-200"
+            className="min-w-0 flex-1 rounded border border-slate-800 bg-slate-900 px-1.5 py-0.5 text-[10px] text-slate-200"
           >
             {destinationOptions.map((opt) => (
               <option key={opt.key} value={opt.key}>
@@ -230,6 +295,38 @@ export function PartyGearPanel(props: PartyGearPanelProps) {
   return (
     <div className="flex flex-col gap-2.5 text-xs">
       {/* Unclaimed Encounter Loot Drawer */}
+      {removing && (
+        <Modal title="Remove gear" busy={pending !== null} onDismiss={() => setRemoving(null)}>
+          <div className="mx-auto max-w-sm rounded-xl border border-slate-700 bg-slate-900 p-4 text-sm text-slate-100 shadow-xl">
+            <h2 className="font-semibold">
+              Remove {removing.name}
+              {removing.quantity > 1 ? ` ×${removing.quantity}` : ''}?
+            </h2>
+            <p className="mt-2 text-xs text-slate-300">
+              This removes the entire entry{removing.equippedSlot ? ' and unequips it' : ''}. Any
+              contents stay with their owner.
+            </p>
+            <div className="mt-4 flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={pending !== null}
+                className="rounded bg-slate-700 px-3 py-1.5"
+                onClick={() => setRemoving(null)}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={pending !== null}
+                className="rounded bg-rose-700 px-3 py-1.5"
+                onClick={() => void removeStack()}
+              >
+                Remove
+              </button>
+            </div>
+          </div>
+        </Modal>
+      )}
       {unclaimedDrops.length > 0 && (
         <div className="rounded-lg border border-amber-500/50 bg-amber-950/20 p-2.5">
           <div className="mb-1.5 flex items-center justify-between">

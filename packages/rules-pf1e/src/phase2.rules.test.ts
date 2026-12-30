@@ -3,6 +3,7 @@ import { resolve } from 'node:path';
 import type { GridState, LightSource, WallSegment } from '@aigm/domain';
 import { describe, expect, it } from 'vitest';
 import {
+  abilityAdjustments,
   applyConditionWithEscalation,
   computeAoeCells,
   computeEffectiveActorStats,
@@ -11,12 +12,16 @@ import {
   createSeededRng,
   hasLineOfSight,
   isFlankingTarget,
+  maxHpBreakdown,
   measureGridDistanceFt,
   provokesAooOnMove,
   resolveGraveTouch,
   resolvePf1eLightAtPoint,
   resolvePhysicalRoll,
+  resolveSkillCheck,
   resolveSpellCast,
+  skillBreakdown,
+  skillCatalog,
   stackTypedTerms,
   tickConditionDurations,
 } from './index.js';
@@ -32,6 +37,102 @@ function loadDexterBundle() {
 }
 
 describe('Phase 2 Deterministic PF1e Rules Engine', () => {
+  it('separates HP rolls, Constitution, favored class and other adjustments', () => {
+    const actor = loadDexterBundle().primaryActor;
+    actor.level = 2;
+    actor.abilities.con = 12;
+    actor.hpMax = 20;
+    actor.hpRolls = [
+      { level: 1, roll: 8, favoredHp: 0 },
+      { level: 2, roll: 8, favoredHp: 1 },
+    ];
+    expect(maxHpBreakdown(actor)).toMatchObject({
+      constitution: 2,
+      favored: 1,
+      other: 1,
+      complete: true,
+    });
+    actor.hpRolls.pop();
+    expect(maxHpBreakdown(actor)).toMatchObject({ favored: undefined, complete: false });
+  });
+  it('merges all core skills and specialties without changing sheet ranks or totals', () => {
+    const actor = loadDexterBundle().primaryActor;
+    const original = structuredClone(actor.skills);
+    const list = skillCatalog(actor);
+    expect(list.filter((s) => s.name.startsWith('Knowledge ('))).toHaveLength(10);
+    expect(list.length).toBeGreaterThanOrEqual(95);
+    expect(new Set(list.map((s) => s.name.toLowerCase())).size).toBe(list.length);
+    for (const sk of actor.skills) expect(list).toContain(sk);
+    const dance = list.find((s) => s.name === 'Perform (dance)');
+    expect(dance).toMatchObject({
+      ranks: 0,
+      ability: 'cha',
+      total: Math.floor((actor.abilities.cha - 10) / 2),
+    });
+    expect(resolveSkillCheck({ actor, skillName: 'Perform (dance)' }).roll.modifierTotal).toBe(
+      dance?.total,
+    );
+    expect(actor.skills).toEqual(original);
+  });
+
+  it('explains trained and untrained Catfolk skills without duplicating live penalties', () => {
+    const actor = loadDexterBundle().primaryActor;
+    actor.race = 'catfolk';
+    actor.abilities.dex = 16;
+    actor.abilities.wis = 14;
+    actor.conditions = [{ id: 'c1', name: 'shaken', remainingRounds: 2, source: 'Aura' }];
+    const stealth = {
+      name: 'Stealth',
+      ability: 'dex' as const,
+      total: 7,
+      ranks: 2,
+      classSkill: true,
+      armorCheckPenalty: -3,
+      situational: '',
+    };
+    const perception = {
+      name: 'Perception',
+      ability: 'wis' as const,
+      total: 4,
+      ranks: 0,
+      classSkill: true,
+      situational: '+1 to locate traps',
+    };
+    actor.skills = [stealth, perception];
+    const live = computeEffectiveActorStats(actor).skillModifier;
+    const result = skillBreakdown(actor, stealth, live);
+    expect(result.terms.map((t) => t.value)).toEqual([3, 2, 3, -3, 2, -2]);
+    expect(result.total).toBe(5);
+    expect(result.total).toBe(
+      resolveSkillCheck({ actor, skillName: 'Stealth' }).roll.modifierTotal,
+    );
+    const untrained = skillBreakdown(actor, perception, live);
+    expect(untrained.terms.map((t) => t.value)).toEqual([2, 0, 2, -2]);
+    expect(untrained.total).toBe(2);
+    actor.traits = ['Curiosity'];
+    expect(
+      skillBreakdown(actor, perception, live).terms.some((t) => t.label.includes('racial')),
+    ).toBe(false);
+  });
+
+  it('separates Catfolk adjustments from other changes without adding them twice', () => {
+    const actor = loadDexterBundle().primaryActor;
+    actor.race = 'Catfolk';
+    actor.racialAbilityChoice = undefined;
+    actor.baseAbilities = { dex: 14, cha: 14, wis: 16 };
+    Object.assign(actor.abilities, { dex: 16, cha: 16, wis: 14 });
+    for (const key of ['dex', 'cha', 'wis'] as const) {
+      const value = key === 'wis' ? -2 : 2;
+      expect(abilityAdjustments(actor, key)).toEqual([{ label: 'Catfolk (racial)', value }]);
+      expect(actor.abilities[key]).toBe(key === 'wis' ? 14 : 16);
+    }
+    actor.abilities.dex = 18;
+    expect(abilityAdjustments(actor, 'dex')).toEqual([
+      { label: 'Catfolk (racial)', value: 2 },
+      { label: 'Other adjustments', value: 2 },
+    ]);
+  });
+
   it('enforces 21-type PF1e bonus stacking, duplicate source suppression, and live Shield/Shaken recompute', () => {
     const stacked = stackTypedTerms([
       { label: 'Bless', value: 1, bonusType: 'morale', sourceId: 'bless', sourceLabel: 'Bless' },
@@ -186,6 +287,14 @@ describe('Phase 2 Deterministic PF1e Rules Engine', () => {
     const ticked = tickConditionDurations(gt2.nextTargetConditions);
     expect(ticked.remaining).toHaveLength(0);
     expect(ticked.expired).toHaveLength(1);
+  });
+
+  it('counts each ration in an imported stack and includes the personal purse once', () => {
+    const bundle = loadDexterBundle();
+    const items = bundle.items.filter((item) => item.name === 'Trail rations');
+    expect(items).toMatchObject([{ quantity: 30, weightEachLb: 1 }]);
+    const load = computeEncumbrance({ actor: bundle.primaryActor, containers: [], items });
+    expect(load.carriedWeightLb).toBe(30.32);
   });
 
   it('computes Heavyload Belt + Bag of Holding I encumbrance, Undead Master HD pool, and Physical Die-Face receipts', () => {

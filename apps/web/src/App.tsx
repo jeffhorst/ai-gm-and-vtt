@@ -112,7 +112,6 @@ export function App() {
   const [highlightedNpcId, setHighlightedNpcId] = useState<string | null>(null);
   const [activeChannelId, setActiveChannelId] = useState<string>('');
   const [chatDraft, setChatDraft] = useState('');
-  const [activeBuffIds, setActiveBuffIds] = useState<Set<string>>(() => new Set());
 
   // "What Changed" Update Visibility Engine
   const [recentEvents, setRecentEvents] = useState<DomainEvent[]>([]);
@@ -135,6 +134,7 @@ export function App() {
   const [isGm, setIsGm] = useState(false);
   const [mapModalOpen, setMapModalOpen] = useState(false);
   const [pendingPhysicalRoll, setPendingPhysicalRoll] = useState<PendingRollRequest | null>(null);
+  const [rollReceipt, setRollReceipt] = useState<string | null>(null);
 
   // Voice I/O Controller
   const ttsRef = useRef<VoiceTtsController | null>(null);
@@ -384,6 +384,7 @@ export function App() {
     setRecentEvents([]);
     setToasts([]);
     setPendingPhysicalRoll(null);
+    setRollReceipt(null);
     if (next === 'player' && ['wall', 'door', 'secret-door', 'light'].includes(tool)) {
       setTool('select');
     }
@@ -999,6 +1000,15 @@ export function App() {
         </div>
       </header>
 
+      {rollReceipt && (
+        <div className="flex items-center justify-between gap-2 border-b border-amber-500/40 bg-slate-900 px-3 py-2 text-sm text-amber-100">
+          <output>{rollReceipt}</output>
+          <button type="button" onClick={() => setRollReceipt(null)} className="text-amber-300">
+            Dismiss
+          </button>
+        </div>
+      )}
+
       {errorBanner && (
         <div className="flex items-center justify-between border-b border-rose-500/40 bg-rose-950/70 px-3 py-1 text-xs text-rose-100">
           <span role="alert">{errorBanner}</span>
@@ -1073,18 +1083,11 @@ export function App() {
                 selectedActorId={selectedActorId}
                 targetActorId={targetActorId}
                 sceneActorIds={sceneTokens.map((t) => t.actorId)}
-                containers={containersList}
-                items={itemsList}
                 diceMode={diceMode}
-                activeBuffIds={activeBuffIds}
                 onSelectActor={setSelectedActorId}
-                onToggleBuff={(buffId) =>
-                  setActiveBuffIds((prev) => {
-                    const next = new Set(prev);
-                    if (next.has(buffId)) next.delete(buffId);
-                    else next.add(buffId);
-                    return next;
-                  })
+                onSaveBio={(actorId, bio) => dispatchCmd('actor.set_bio', { actorId, bio }, 'bio')}
+                onSetHp={(actorId, field, value) =>
+                  dispatchCmd('actor.set_hp', { actorId, field, value }, 'set-hp')
                 }
                 onModifyHp={(actorId, delta, reason) =>
                   void dispatchCmd('actor.modify_hp', { actorId, delta, reason }, 'hp')
@@ -1132,6 +1135,12 @@ export function App() {
                 }
                 onConsumeItem={(itemId) =>
                   void dispatchCmd('inventory.consume_item', { itemId, amount: 1 }, 'consume')
+                }
+                onAdjustQuantity={(itemId, delta) =>
+                  dispatchCmd('inventory.adjust_quantity', { itemId, delta }, 'quantity')
+                }
+                onRemoveItem={(itemId, expectedQuantity) =>
+                  dispatchCmd('inventory.remove_item', { itemId, expectedQuantity }, 'remove')
                 }
                 onClaimLootItem={(dropId, itemId, targetOwnerActorId, targetContainerId) =>
                   void dispatchCmd(
@@ -1777,6 +1786,7 @@ export function App() {
         onApplyMap={handleApplyMap}
       />
       <PhysicalRollModal
+        key={pendingPhysicalRoll?.requestId}
         request={pendingPhysicalRoll}
         onClose={() => setPendingPhysicalRoll(null)}
         onSubmitFaces={async (request, faces) => {
@@ -1785,8 +1795,21 @@ export function App() {
             request,
             reportedFaces: faces,
           });
+          if (activeId.current !== campaignId) return;
+          const mod = request.modifierTotal;
+          const bonus = mod ? ` ${mod > 0 ? '+' : '−'} ${Math.abs(mod)}` : '';
+          const outcome =
+            res.success === null
+              ? ''
+              : ` vs DC ${request.targetDc} · ${res.success ? 'Success' : 'Failure'}`;
+          setRollReceipt(
+            `Roll saved · ${request.label} · ${faces.join(' + ')}${bonus} = ${res.roll.total}${outcome}`,
+          );
           handleDomainEvent(res.event);
-          await refreshState(campaignId);
+          // A failed refresh must not invite a second submission of an accepted roll.
+          await refreshState(campaignId).catch(() =>
+            setErrorBanner('Roll saved. Unable to refresh the table.'),
+          );
         }}
       />
     </div>

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  ActorSchema,
   type ViewerContext,
   applyCommandToState,
   createEmptyCampaignState,
@@ -10,6 +11,127 @@ import {
 const NOW = '2026-12-29T19:30:00.000Z';
 
 describe('@aigm/domain pure transitions & visibility projections', () => {
+  it('distinguishes direct HP edits from damage and healing', () => {
+    let state = createEmptyCampaignState({ id: 'hp', name: 'HP', nowIso: NOW });
+    state.actors.pc = ActorSchema.parse({
+      id: 'pc',
+      campaignId: 'hp',
+      name: 'Scout',
+      kind: 'pc',
+      hpCurrent: 8,
+      hpMax: 8,
+      abilities: { str: 10, dex: 10, con: 10, int: 10, wis: 10, cha: 10 },
+    });
+    let seq = 0;
+    function update(type: string, payload: Record<string, unknown>) {
+      seq++;
+      state = applyCommandToState({
+        state,
+        nextSeq: seq,
+        eventId: `evt-${seq}`,
+        nowIso: NOW,
+        command: {
+          commandId: `cmd-${seq}`,
+          opId: `op-${seq}`,
+          campaignId: 'hp',
+          type,
+          payload: { actorId: 'pc', ...payload },
+          issuedBy: { userId: 'player', role: 'player', actorId: 'pc' },
+          issuedAt: NOW,
+        },
+      }).nextState;
+    }
+    expect(() =>
+      update('actor.set_hp', { actorId: 'other', field: 'hpCurrent', value: 4 }),
+    ).toThrow(/Forbidden/);
+    expect(() => update('actor.set_hp', { field: 'hpTemp', value: -1 })).toThrow(/negative/);
+    expect(() => update('actor.set_hp', { field: 'hpCurrent', value: 9 })).toThrow(/max HP/);
+    update('actor.set_hp', { field: 'hpTemp', value: 3 });
+    update('actor.set_hp', { field: 'hpCurrent', value: 2 });
+    expect(state.actors.pc).toMatchObject({ hpTemp: 3, hpCurrent: 2 });
+    update('actor.modify_hp', { delta: -6 });
+    expect(state.actors.pc).toMatchObject({ hpTemp: 0, hpCurrent: -1 });
+    update('actor.modify_hp', { delta: 15 });
+    expect(state.actors.pc).toMatchObject({ hpTemp: 0, hpCurrent: 8 });
+  });
+  it('edits owned stacks and stash gear, protects other players, and unpacks removed bags', () => {
+    let state = createEmptyCampaignState({ id: 'gear', name: 'Gear', nowIso: NOW });
+    let seq = 0;
+    function run(type: string, payload: Record<string, unknown>, gm = false) {
+      seq++;
+      state = applyCommandToState({
+        state,
+        nextSeq: seq,
+        eventId: `evt-${seq}`,
+        nowIso: NOW,
+        command: {
+          commandId: `cmd-${seq}`,
+          opId: `op-${seq}`,
+          campaignId: 'gear',
+          type,
+          payload,
+          issuedBy: { userId: 'u', role: gm ? 'gm' : 'player', actorId: 'pc' },
+          issuedAt: NOW,
+        },
+      }).nextState;
+    }
+    run(
+      'actor.upsert',
+      {
+        actor: {
+          id: 'pc',
+          campaignId: 'gear',
+          name: 'Scout',
+          kind: 'pc',
+          hpCurrent: 8,
+          hpMax: 8,
+          abilities: { str: 10, dex: 10, con: 10, int: 10, wis: 10, cha: 10 },
+          trackedResources: [
+            { id: 'pc-res-food', name: 'Food', current: 2, max: 2, resetOn: 'consumable' },
+          ],
+        },
+      },
+      true,
+    );
+    run(
+      'inventory.upsert_container',
+      { container: { id: 'pc-cont-bag', name: 'Bag', ownerActorId: 'pc' } },
+      true,
+    );
+    for (const item of [
+      { id: 'pc-item-bag', name: 'Bag', ownerActorId: 'pc', equippedSlot: 'worn' },
+      {
+        id: 'pc-item-food',
+        name: 'Food',
+        ownerActorId: 'pc',
+        quantity: 2,
+        containerId: 'pc-cont-bag',
+      },
+      { id: 'wand', name: 'Wand', ownerActorId: null, charges: 5 },
+      { id: 'other', name: 'Sword', ownerActorId: 'another' },
+    ])
+      run('inventory.upsert_item', { item }, true);
+    const adjust = (itemId: string, delta: number) =>
+      run('inventory.adjust_quantity', { itemId, delta });
+    const remove = (itemId: string, expectedQuantity: number) =>
+      run('inventory.remove_item', { itemId, expectedQuantity });
+    expect(() => adjust('other', 1)).toThrow(/Forbidden/);
+    expect(() => remove('other', 1)).toThrow(/Forbidden/);
+    expect(() => adjust('wand', -1)).toThrow(/last copy/);
+    adjust('wand', 1);
+    expect(state.items.wand).toMatchObject({ quantity: 2, charges: 5 });
+    expect(() => remove('wand', 1)).toThrow(/changed/);
+    remove('wand', 2);
+    expect(state.items.wand).toBeUndefined();
+    adjust('pc-item-food', -1);
+    expect(state.actors.pc?.trackedResources[0]).toMatchObject({ current: 1, max: 1 });
+    remove('pc-item-bag', 1);
+    expect(state.containers['pc-cont-bag']).toBeUndefined();
+    expect(state.items['pc-item-food']).toMatchObject({ quantity: 1, containerId: null });
+    remove('pc-item-food', 1);
+    expect(state.actors.pc?.trackedResources).toHaveLength(0);
+  });
+
   it('masks unrevealed secret doors as normal walls and strips hidden tokens, combat entries, gmSecrets, and private whispers', () => {
     let state = createEmptyCampaignState({ id: 'camp-1', name: 'Test', nowIso: NOW });
     const gmIssued = { userId: 'u-gm', role: 'gm' as const, actorId: null };

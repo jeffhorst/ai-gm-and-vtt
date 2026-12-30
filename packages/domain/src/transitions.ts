@@ -88,11 +88,17 @@ export const CommandPayloadSchemas = {
   'actor.upsert': z.object({
     actor: ActorSchema,
   }),
+  'actor.set_hp': z.object({
+    actorId: EntityIdSchema,
+    field: z.enum(['hpCurrent', 'hpTemp']),
+    value: z.number().int().safe(),
+  }),
   'actor.modify_hp': z.object({
     actorId: EntityIdSchema,
     delta: z.number().int(),
     reason: z.string().default(''),
   }),
+  'actor.set_bio': z.object({ actorId: EntityIdSchema, bio: z.string() }),
   'actor.spend_resource': z.object({
     actorId: EntityIdSchema,
     resourceId: EntityIdSchema,
@@ -143,6 +149,14 @@ export const CommandPayloadSchemas = {
   'inventory.consume_item': z.object({
     itemId: EntityIdSchema,
     amount: z.number().int().positive().default(1),
+  }),
+  'inventory.adjust_quantity': z.object({
+    itemId: EntityIdSchema,
+    delta: z.union([z.literal(-1), z.literal(1)]),
+  }),
+  'inventory.remove_item': z.object({
+    itemId: EntityIdSchema,
+    expectedQuantity: z.number().int().nonnegative(),
   }),
   'loot.create_drop': z.object({
     drop: LootDropSchema,
@@ -243,13 +257,18 @@ export interface TransitionResult {
 }
 
 const PLAYER_ALLOWED_COMMANDS = new Set<string>([
+  'actor.set_hp',
+  'actor.modify_hp',
   'token.move',
   'actor.spend_resource',
+  'actor.set_bio',
   'actor.consume_spell_slot',
   'inventory.equip_item',
   'inventory.unequip_item',
   'inventory.transfer_item',
   'inventory.consume_item',
+  'inventory.adjust_quantity',
+  'inventory.remove_item',
   'loot.claim_item',
   'loot.claim_currency',
   'message.post',
@@ -279,9 +298,14 @@ export function assertCommandAuthorized(state: CampaignState, command: CommandEn
   const { actorId, targetActorId, targetOwnerActorId, targetContainerId, dropId, senderActorId } =
     command.payload;
   if (
-    ['actor.spend_resource', 'actor.consume_spell_slot', 'rules.record_roll'].includes(
-      command.type,
-    ) &&
+    [
+      'actor.set_bio',
+      'actor.set_hp',
+      'actor.modify_hp',
+      'actor.spend_resource',
+      'actor.consume_spell_slot',
+      'rules.record_roll',
+    ].includes(command.type) &&
     !controls(actorId)
   ) {
     throw new Error('Forbidden: assigned actor required.');
@@ -312,7 +336,9 @@ export function assertCommandAuthorized(state: CampaignState, command: CommandEn
     command.type === 'inventory.equip_item' ||
     command.type === 'inventory.unequip_item' ||
     command.type === 'inventory.transfer_item' ||
-    command.type === 'inventory.consume_item'
+    command.type === 'inventory.consume_item' ||
+    command.type === 'inventory.adjust_quantity' ||
+    command.type === 'inventory.remove_item'
   ) {
     const itemId = String(command.payload.itemId ?? '');
     const item = state.items[itemId];
@@ -651,19 +677,56 @@ export function applyCommandToState(params: {
       break;
     }
 
+    case 'actor.set_hp': {
+      const { actorId, field, value } = CommandPayloadSchemas['actor.set_hp'].parse(
+        command.payload,
+      );
+      const actor = nextState.actors[actorId];
+      if (!actor) throw new Error(`Actor not found: ${actorId}`);
+      if (field === 'hpTemp' && value < 0) throw new Error('Temporary HP cannot be negative.');
+      if (field === 'hpCurrent' && value > actor.hpMax)
+        throw new Error('Current HP cannot exceed max HP.');
+      actor[field] = value;
+      visibility = actor.visibility;
+      uiAttention = {
+        domains: ['character', 'combat'],
+        entityId: actor.id,
+        summary: `${actor.name} · ${field === 'hpTemp' ? 'Temp HP' : 'Current HP'} set to ${value}.`,
+        severity: 'info',
+      };
+      break;
+    }
+
     case 'actor.modify_hp': {
       const { actorId, delta, reason } = CommandPayloadSchemas['actor.modify_hp'].parse(
         command.payload,
       );
       const actor = nextState.actors[actorId];
       if (!actor) throw new Error(`Actor not found: ${actorId}`);
-      actor.hpCurrent = Math.min(actor.hpMax, actor.hpCurrent + delta);
+      const absorbed = Math.min(actor.hpTemp ?? 0, Math.max(0, -delta));
+      if (absorbed) actor.hpTemp = (actor.hpTemp ?? 0) - absorbed;
+      actor.hpCurrent = Math.min(actor.hpMax, actor.hpCurrent + delta + absorbed);
       visibility = actor.visibility;
       uiAttention = {
         domains: ['character', 'combat'],
         entityId: actor.id,
-        summary: `${actor.name} HP ${delta >= 0 ? `+${delta}` : delta} (${actor.hpCurrent}/${actor.hpMax})${reason ? ` — ${reason}` : ''}`,
+        summary: `${actor.name} HP ${delta >= 0 ? `+${delta}` : delta} (${actor.hpCurrent}/${actor.hpMax})${absorbed ? ` · ${absorbed} absorbed by temp HP` : ''}${reason ? ` — ${reason}` : ''}`,
         severity: delta < 0 ? 'highlight' : 'info',
+      };
+      break;
+    }
+
+    case 'actor.set_bio': {
+      const { actorId, bio } = CommandPayloadSchemas['actor.set_bio'].parse(command.payload);
+      const actor = nextState.actors[actorId];
+      if (!actor) throw new Error(`Actor not found: ${actorId}`);
+      actor.bio = bio;
+      visibility = actor.visibility;
+      uiAttention = {
+        domains: ['character'],
+        entityId: actorId,
+        summary: `${actor.name}'s background story saved.`,
+        severity: 'info',
       };
       break;
     }
@@ -871,6 +934,57 @@ export function applyCommandToState(params: {
         domains: ['party_gear', 'character'],
         entityId: item.id,
         summary: `Moved ${item.name} to ${destLabel}.`,
+        severity: 'info',
+      };
+      break;
+    }
+
+    case 'inventory.adjust_quantity':
+    case 'inventory.remove_item': {
+      const change =
+        command.type === 'inventory.remove_item'
+          ? CommandPayloadSchemas['inventory.remove_item'].parse(command.payload)
+          : CommandPayloadSchemas['inventory.adjust_quantity'].parse(command.payload);
+      const item = nextState.items[change.itemId];
+      if (!item) throw new Error(`Item not found: ${change.itemId}`);
+      const removing = 'expectedQuantity' in change;
+      if (removing && item.quantity !== change.expectedQuantity)
+        throw new Error('Quantity changed. Review the stack before removing it.');
+      const quantity = removing ? 0 : item.quantity + change.delta;
+      if (!removing && (!Number.isSafeInteger(quantity) || quantity < 1))
+        throw new Error('Use Remove to delete the last copy.');
+
+      // Hero Lab creates related records with the same owner and item slug.
+      const owner = item.ownerActorId ? nextState.actors[item.ownerActorId] : undefined;
+      const prefix = `${item.ownerActorId}-item-`;
+      if (owner && item.id.startsWith(prefix)) {
+        const slug = item.id.slice(prefix.length);
+        const tracker = owner.trackedResources.find((r) => r.id === `${owner.id}-res-${slug}`);
+        if (tracker && removing) {
+          owner.trackedResources = owner.trackedResources.filter((r) => r !== tracker);
+        } else if (tracker && item.charges === null && tracker.max === item.quantity) {
+          tracker.current = Math.max(0, tracker.current + quantity - item.quantity);
+          tracker.max = quantity;
+        }
+        const bag = nextState.containers[`${owner.id}-cont-${slug}`];
+        if (removing && bag?.ownerActorId === owner.id) {
+          for (const content of Object.values(nextState.items)) {
+            if (content.containerId === bag.id) content.containerId = null;
+          }
+          for (const child of Object.values(nextState.containers)) {
+            if (child.parentContainerId === bag.id) child.parentContainerId = null;
+          }
+          delete nextState.containers[bag.id];
+        }
+      }
+      if (removing) delete nextState.items[item.id];
+      else item.quantity = quantity;
+      uiAttention = {
+        domains: ['party_gear', 'character'],
+        entityId: item.id,
+        summary: removing
+          ? `Removed ${item.name} ×${item.quantity}.`
+          : `${item.name} ×${quantity}.`,
         severity: 'info',
       };
       break;

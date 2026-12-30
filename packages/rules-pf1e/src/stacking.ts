@@ -8,6 +8,7 @@ export function abilityModifier(score: number): number {
 }
 
 const STACKING_BONUS_TYPES = new Set<Pf1eBonusType>([
+  'class',
   'untyped',
   'dodge',
   'circumstance',

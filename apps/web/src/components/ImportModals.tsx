@@ -359,7 +359,7 @@ interface PhysicalRollModalProps {
 }
 
 export function PhysicalRollModal({ request, onClose, onSubmitFaces }: PhysicalRollModalProps) {
-  const [faceInput, setFaceInput] = useState('14');
+  const [faceInput, setFaceInput] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -435,6 +435,13 @@ export function PhysicalRollModal({ request, onClose, onSubmitFaces }: PhysicalR
             <input
               type="text"
               value={faceInput}
+              disabled={busy}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter' && !event.repeat && !busy) {
+                  event.preventDefault();
+                  handlePhysicalSubmit();
+                }
+              }}
               onChange={(e) => setFaceInput(e.target.value)}
               className="rounded border border-slate-700 bg-slate-950 px-2.5 py-1.5 font-mono text-sm text-amber-200"
             />

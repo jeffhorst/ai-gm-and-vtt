@@ -27,6 +27,18 @@ describe('Hero Lab .por pure-Node XXE-safe importer', () => {
 
     expect(bundle.externalEntitiesBlocked).toBe(true);
     expect(bundle.primaryActor.name).toBe('Dexter Nightshade');
+    expect(bundle.primaryActor.hpRolls).toEqual([{ level: 1, roll: 6, favoredHp: 0 }]);
+    expect(bundle.primaryActor.baseAbilities?.dex).toBe(13);
+    expect(bundle.primaryActor.racialAbilityChoice).toBe('int');
+    expect(bundle.primaryActor.personal).toEqual({
+      gender: 'Male',
+      age: '18',
+      height: `5' 4"`,
+      weight: '140 lb.',
+      hair: 'Black',
+      skin: 'Pale',
+      eyes: 'Blue',
+    });
     expect(bundle.primaryActor.race.toLowerCase()).toBe('human');
     expect(bundle.primaryActor.alignment).toBe(manifest.expectedGoldenStats.alignment);
     expect(bundle.primaryActor.hpMax).toBe(manifest.expectedGoldenStats.hpMax);

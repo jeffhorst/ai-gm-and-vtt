@@ -519,21 +519,26 @@ export function BattlemapCanvas(props: BattlemapCanvasProps) {
 
       // Token portrait or monogram
       if (actor?.avatarAssetId) {
-        void Assets.load(`/api/assets/${actor.avatarAssetId}`)
+        // Campaign assets have opaque IDs without a file extension.
+        void Assets.load({
+          src: `/api/assets/${encodeURIComponent(actor.avatarAssetId)}`,
+          parser: 'texture',
+        })
           .then((tex) => {
             if (tokContainer.destroyed) return;
             const spr = new Sprite(tex);
             spr.anchor.set(0.5);
-            spr.width = radius * 1.75;
-            spr.height = radius * 1.75;
+            spr.scale.set((2 * (radius - 2)) / Math.min(tex.width, tex.height));
             const mask = new Graphics().circle(0, 0, radius - 2).fill({ color: 0xffffff });
             spr.mask = mask;
             tokContainer.addChild(mask, spr);
           })
-          .catch(() => {
-            // Monogram fallback already present
-          });
+          .catch(showMonogram);
       } else {
+        showMonogram();
+      }
+      function showMonogram() {
+        if (tokContainer.destroyed) return;
         const initials = tok.label
           .split(/\s+/)
           .slice(0, 2)

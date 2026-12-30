@@ -2,6 +2,7 @@ import type { ActiveCondition, Actor, InventoryItem } from '@aigm/domain';
 import { applyConditionWithEscalation } from './conditions.js';
 import { type AuditableRollResult, type RngFn, rollExpression } from './dice.js';
 import { type ActiveBuffInput, computeEffectiveActorStats } from './sheet-engine.js';
+import { untrainedSkill } from './skill-catalog.js';
 import { stackTypedTerms } from './stacking.js';
 import type { ModifierTerm, TypedModifierInput } from './types.js';
 
@@ -29,7 +30,9 @@ export function resolveSkillCheck(params: {
     buffs = [],
     rng = Math.random,
   } = params;
-  const skill = actor.skills.find((s) => s.name.toLowerCase() === skillName.toLowerCase());
+  const skill =
+    actor.skills.find((s) => s.name.toLowerCase() === skillName.toLowerCase()) ??
+    untrainedSkill(actor, skillName);
   const baseTotal = skill?.total ?? 0;
   const eff = computeEffectiveActorStats(actor, buffs);
 

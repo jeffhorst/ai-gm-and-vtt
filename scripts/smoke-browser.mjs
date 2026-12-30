@@ -205,15 +205,179 @@ try {
     }
   }
   await gm.setViewportSize({ width: 1500, height: 900 });
+  const characterHeader = gm.getByRole('button', { name: /^Dexter Nightshade.*Level / });
+  assert.equal(await characterHeader.getAttribute('aria-expanded'), 'false');
+  await characterHeader.click();
+  const details = gm.getByLabel('Character details');
+  assert.match(await details.innerText(), /Hair color\s+Black/);
+  await button(gm, 'Edit story').click();
+  const storyDialog = gm.getByRole('dialog', { name: 'Background Story' });
+  await storyDialog.getByRole('textbox').fill('A test background.');
+  await button(gm, 'Save story').click();
+  await storyDialog.waitFor({ state: 'hidden' });
+  await gm.getByText('A test background.', { exact: true }).waitFor();
+  await characterHeader.press('Enter');
+  await details.waitFor({ state: 'detached' });
+  await button(gm, 'Bio').click();
+  await gm.getByText('A test background.', { exact: true }).waitFor();
+  await button(gm, 'Vitals').click();
+  const hp = gm.getByRole('region', { name: 'Hit Points', exact: true });
+  const current = hp.getByRole('textbox', { name: 'Current HP' });
+  const temp = hp.getByRole('textbox', { name: 'Temp HP' });
+  const maxHp = hp.getByRole('button', { name: /^Max HP/ });
+  const hpMath = hp.getByRole('region', { name: 'Max HP breakdown' });
+  assert.doesNotMatch(await hp.innerText(), /HP roll/);
+  await maxHp.click();
+  assert.match(await hpMath.innerText(), /Level 1 HP roll\s+6/);
+  assert.match(await hpMath.innerText(), /Constitution/);
+  assert.match(await hpMath.innerText(), /Favored class bonus\s+\+0/);
+  await maxHp.click();
+  assert.equal(await hpMath.count(), 0);
+  const hpValue = async (input, value) => {
+    await gm.waitForFunction(
+      ([el, n]) => el.value === n,
+      [await input.elementHandle(), String(value)],
+      { timeout: 4000 },
+    );
+  };
+  await current.fill('-1');
+  await current.press('Enter');
+  await button(gm, 'Increase HP').click();
+  await hpValue(current, 0);
+  await temp.fill('1');
+  await temp.press('Tab');
+  await button(gm, 'Decrease HP').click();
+  await hpValue(temp, 0);
+  assert.equal(await current.inputValue(), '0');
+  await current.fill('7');
+  await current.press('Enter');
+  await hp.getByRole('alert').waitFor();
+  await current.fill('6');
+  await current.press('Enter');
+  await gm.getByRole('button', { name: 'Increase HP', disabled: true }).waitFor();
+  const ac = gm.getByRole('region', { name: 'AC', exact: true });
+  assert.deepEqual(
+    await gm
+      .getByRole('heading', { name: /^(Ability Scores|AC|Saving Throws)$/ })
+      .allTextContents(),
+    ['Ability Scores', 'AC', 'Saving Throws'],
+  );
+  assert(await ac.getByRole('heading', { name: 'AC' }).isVisible());
+  assert.equal(await ac.getByRole('button').count(), 3);
+  const saves = gm.getByRole('region', { name: 'Saving Throws', exact: true });
+  assert(await saves.getByRole('heading', { name: 'Saving Throws' }).isVisible());
+  assert.equal(await saves.getByRole('button').count(), 3);
+  const reflex = saves.getByRole('button', { name: /^Reflex/ });
+  await reflex.click();
+  assert(await saves.getByRole('region', { name: 'Reflex breakdown' }).isVisible());
+  assert.match(await saves.innerText(), /\(class\)/);
+  const scores = gm.getByRole('region', { name: 'Ability Scores', exact: true });
+  assert(await scores.getByRole('heading', { name: 'Ability Scores' }).isVisible());
+  assert.equal(await scores.getByText(/^(str|dex|con|int|wis|cha)$/i).count(), 6);
+  for (const name of [
+    'Strength',
+    'Dexterity',
+    'Constitution',
+    'Intelligence',
+    'Wisdom',
+    'Charisma',
+  ]) {
+    const stat = scores.getByRole('button', { name: new RegExp(`^${name} `) });
+    await stat.click();
+    const math = scores.getByRole('region', { name: `${name} breakdown` });
+    assert.doesNotMatch(await math.innerText(), /round down|÷/);
+    if (name === 'Intelligence') assert.match(await math.innerText(), /Human \(racial\)\s+\+2/);
+    assert.equal(await saves.getByRole('region').count(), 0);
+    await stat.click();
+    assert.equal(await math.count(), 0);
+  }
+  const normalAc = ac.getByRole('button', { name: /^\(Normal\)/ });
+  const formula = gm.getByRole('region', { name: 'AC (Normal) breakdown' });
+  await normalAc.click();
+  assert.doesNotMatch(await formula.innerText(), /Shield|Mage Armor/);
+  assert.doesNotMatch(await normalAc.getAttribute('title'), /suppressed/);
+  await normalAc.click();
+  const party = gm.getByRole('complementary', { name: 'Party tools' });
+  const spellsTab = party.getByRole('button', { name: /^Spells \(/ });
+  const minionsTab = party.getByRole('button', { name: /^Minions \(/ });
+  assert(await spellsTab.isVisible());
+  await minionsTab.click();
+  await party.getByRole('button', { name: 'Open Sheet' }).click();
+  assert.equal(await spellsTab.count(), 0);
+  assert.equal(await minionsTab.count(), 0);
+  assert(await normalAc.isVisible());
+  await party.getByRole('button', { name: /^Dexter Nightshade/ }).click();
+  await button(gm, 'Vitals').click();
+  assert.doesNotMatch(
+    await party.innerText(),
+    /Quick Combat Actions|Tracked Resources|Load:|Buff Toggles|Speed |Init |BAB /i,
+  );
+  await button(gm, 'Attacks').click();
+  await party.getByText(/Target:/).waitFor();
+  await button(gm, 'Feats & Res').click();
+  await party.getByText('Tracked Resources').waitFor();
+  await button(gm, 'Gear').click();
+  const quantity = party.getByLabel('Quantity of Trail rations', { exact: true });
+  await button(gm, 'Increase Trail rations').click();
+  await quantity.filter({ hasText: /^31$/ }).waitFor();
+  await button(gm, 'Decrease Trail rations').click();
+  await quantity.filter({ hasText: /^30$/ }).waitFor();
+  await button(gm, 'Remove Trail rations').click();
+  const removeDialog = gm.getByRole('dialog', { name: 'Remove gear' });
+  await removeDialog.getByRole('button', { name: 'Cancel' }).click();
+  assert.equal(await quantity.innerText(), '30');
+  await button(gm, 'Remove Trail rations').click();
+  await removeDialog.getByRole('button', { name: 'Remove' }).click();
+  await quantity.waitFor({ state: 'detached' });
+  await party.getByRole('button', { name: /^Sheet/ }).click();
   await gm.getByRole('button', { name: /Digital Dice/ }).press('Enter');
-  await gm.getByRole('button', { name: /^Skills \(/ }).press('Enter');
+  await button(gm, 'Skills').press('Enter');
+  assert.equal(await party.getByPlaceholder(/Filter skills/).count(), 0);
   const skill = gm.getByRole('button', { name: /^Roll Perception / });
+  const inspect = gm.getByRole('button', { name: /^Perception .* breakdown$/ });
+  assert.match(await skill.innerText(), /^[+-]\d+$/);
+  assert((await party.locator('button[aria-label*="armor check penalty"] svg').count()) > 0);
+  const visibility = party.getByText('Show / Hide Skills', { exact: true });
+  await visibility.click();
+  assert.equal(await party.getByRole('checkbox', { name: /^Knowledge \(/ }).count(), 10);
+  await party.getByText(/^Perform specialties/).click();
+  const dance = party.getByRole('checkbox', { name: 'Perform (dance)', exact: true });
+  assert.equal(await dance.isChecked(), false);
+  await dance.check();
+  const danceRoll = party.getByRole('button', { name: /^Roll Perform \(dance\)/ });
+  assert(await danceRoll.isVisible());
+  const showPerception = party.getByRole('checkbox', { name: 'Perception', exact: true });
+  await showPerception.uncheck();
+  assert.equal(await skill.count(), 0);
+  await button(gm, 'Vitals').click();
+  await button(gm, 'Skills').click();
+  assert.equal(await skill.count(), 0);
+  assert(await danceRoll.isVisible());
+  await visibility.click();
+  await showPerception.check();
+  await visibility.click();
+  await inspect.click();
+  const explanation = gm.getByRole('region', { name: 'Perception breakdown' });
+  assert.match(await explanation.innerText(), /WIS modifier/);
+  assert.match(await explanation.innerText(), /Ranks/);
+  assert.equal(await gm.getByRole('dialog').count(), 0);
+  await inspect.click();
+  assert.equal(await explanation.count(), 0);
   await skill.press('Enter');
   const physical = gm.getByRole('dialog', { name: 'Physical Die-Face Entry' });
   await physical.waitFor();
   await gm.keyboard.press('Escape');
   await physical.waitFor({ state: 'hidden' });
   assert(await skill.evaluate((el) => el === document.activeElement));
+  await skill.press('Enter');
+  const face = physical.getByRole('textbox');
+  await face.fill('3');
+  await face.press('Enter');
+  await physical.waitFor({ state: 'hidden' });
+  const receipt = gm.getByRole('status').filter({ hasText: /Roll saved .*Perception.* · 3 / });
+  await receipt.waitFor();
+  await gm.getByRole('button', { name: 'Dismiss', exact: true }).click();
+  await receipt.waitFor({ state: 'hidden' });
   await gm.getByRole('button', { name: /Physical Dice/ }).press('Enter');
   // Keep only one software-rendered board active until the two-viewer checks.
   const player = await login('player', 1220);

@@ -249,6 +249,7 @@ function parseCharacterNode(params: {
   const name = charNode.attrs.name || 'Unnamed Character';
 
   const raceNode = findChild(charNode, 'race');
+  const personal = findChild(charNode, 'personal');
   const alignNode = findChild(charNode, 'alignment');
   const sizeNode = findChild(charNode, 'size');
   const classesNode = findChild(charNode, 'classes');
@@ -287,12 +288,24 @@ function parseCharacterNode(params: {
   // Saves
   const savesNode = findChild(charNode, 'saves');
   const saveNotes: string[] = [];
+  const components: NonNullable<Actor['saves']['components']> = {};
   let fort = 0;
   let ref = 0;
   let will = 0;
   for (const save of findChildren(savesNode, 'save')) {
     const abbr = (save.attrs.abbr ?? '').toLowerCase();
     const total = parseSignedInt(save.attrs.save, 0);
+    if (
+      (abbr === 'fort' || abbr === 'ref' || abbr === 'will') &&
+      'base' in save.attrs &&
+      'fromattr' in save.attrs
+    ) {
+      components[abbr] = {
+        class: parseSignedInt(save.attrs.base),
+        ability: parseSignedInt(save.attrs.fromattr),
+        resistance: parseSignedInt(save.attrs.fromresist),
+      };
+    }
     if (abbr === 'fort') fort = total;
     else if (abbr === 'ref') ref = total;
     else if (abbr === 'will') will = total;
@@ -335,6 +348,9 @@ function parseCharacterNode(params: {
   // Skills
   const skills: SkillEntry[] = [];
   const skillsNode = findChild(charNode, 'skills');
+  const armorPenalty = findChildren(findChild(charNode, 'penalties'), 'penalty').find(
+    (entry) => entry.attrs.name === 'Armor Check Penalty',
+  );
   for (const sk of findChildren(skillsNode, 'skill')) {
     const skName = sk.attrs.name;
     if (!skName) continue;
@@ -344,6 +360,11 @@ function parseCharacterNode(params: {
       ranks: parseSignedInt(sk.attrs.ranks, 0),
       ability: mapAbilityAbbr(sk.attrs.attrname),
       classSkill: sk.attrs.classskill === 'yes',
+      armorCheckPenalty:
+        sk.attrs.armorcheck === 'yes'
+          ? Math.min(0, parseSignedInt(armorPenalty?.attrs.value))
+          : undefined,
+      abilityBonus: sk.attrs.attrbonus ? parseSignedInt(sk.attrs.attrbonus) : undefined,
       situational: findChild(sk, 'situationalmodifiers')?.attrs.text ?? '',
     });
   }
@@ -452,7 +473,6 @@ function parseCharacterNode(params: {
       const qty = Math.max(1, parseSignedInt(node.attrs.quantity, 1));
       const weightVal = parseFloatSafe(findChild(node, 'weight')?.attrs.value, 0);
       const costVal = parseFloatSafe(findChild(node, 'cost')?.attrs.value, 0);
-      const weightEachLb = qty > 0 ? Number((weightVal / qty).toFixed(2)) : weightVal;
       const valueGp = qty > 0 ? Number((costVal / qty).toFixed(2)) : costVal;
 
       const contInfo = isContainerItemName(cleanName);
@@ -482,7 +502,8 @@ function parseCharacterNode(params: {
         quantity: qty,
         charges: trackedCharges ? trackedCharges.current : null,
         maxCharges: trackedCharges ? trackedCharges.max : null,
-        weightEachLb,
+        // Hero Lab exports the weight of one item, even for a stack.
+        weightEachLb: weightVal,
         valueGp,
         identified: true,
         isMagic,
@@ -528,6 +549,17 @@ function parseCharacterNode(params: {
     kind,
     ownerActorId,
     race: raceNode?.attrs.name ?? '',
+    personal: personal
+      ? {
+          gender: personal.attrs.gender?.trim(),
+          age: personal.attrs.age?.trim(),
+          height: findChild(personal, 'charheight')?.attrs.text?.trim(),
+          weight: findChild(personal, 'charweight')?.attrs.text?.trim(),
+          hair: personal.attrs.hair?.trim(),
+          skin: personal.attrs.skin?.trim(),
+          eyes: personal.attrs.eyes?.trim(),
+        }
+      : undefined,
     alignment: normalizeAlignment(alignNode?.attrs.name),
     classSummary: classesNode?.attrs.summary ?? charNode.attrs.type ?? '',
     level: parseSignedInt(classesNode?.attrs.level, 1),
@@ -543,6 +575,7 @@ function parseCharacterNode(params: {
       flatFooted: parseSignedInt(acNode?.attrs.flatfooted, 10),
     },
     saves: {
+      components,
       fort,
       ref,
       will,
@@ -702,6 +735,49 @@ export function importHeroLabPor(params: {
     bio: bgHooks?.bio ?? '',
   });
 
+  // The stat block already includes permanent adjustments. The matching
+  // portfolio hero stores the original entered scores in aUser fields.
+  const index = primaryCharNode.attrs.characterindex ?? '1';
+  const lead = entries.get(`herolab/lead${index}.xml`);
+  if (lead) {
+    const hero = findDescendant(parseXmlSafe(lead.toString('utf8')), 'hero');
+    if (hero?.attrs.heroname === parsedPrimary.actor.name) {
+      const picks = findChildren(findChild(hero, 'container'), 'pick');
+      const hpRolls = picks
+        .filter((p) => p.attrs.source === 'clsTable')
+        .flatMap((pick) => {
+          const fields = findChildren(pick, 'field');
+          const level = Number(
+            (
+              fields.find((f) => f.attrs.id === 'cIndexUser') ??
+              fields.find((f) => f.attrs.id === 'cIndex')
+            )?.attrs.value,
+          );
+          const roll = Number(fields.find((f) => f.attrs.id === 'cHP')?.attrs.user);
+          // Hero Lab can repeat the same selection in cFavorChc2.
+          const choice = fields.find((f) => f.attrs.id === 'cFavorChc')?.attrs.menuthing;
+          const favoredHp = choice ? Number(choice === 'fcHP') : undefined;
+          return Number.isInteger(level) && level > 0 && Number.isInteger(roll) && roll > 0
+            ? [{ level, roll, favoredHp }]
+            : [];
+        })
+        .sort((a, b) => a.level - b.level);
+      if (hpRolls.length) parsedPrimary.actor.hpRolls = hpRolls;
+      const racialChoice = findChildren(
+        picks.find((p) => p.attrs.thing === 'raAttr2Sel'),
+        'field',
+      ).find((f) => f.attrs.id === 'usrChosen1')?.attrs.menuthing;
+      const base: Partial<AbilityScores> = {};
+      for (const key of ['str', 'dex', 'con', 'int', 'wis', 'cha'] as const) {
+        if (racialChoice === `a${key.toUpperCase()}`) parsedPrimary.actor.racialAbilityChoice = key;
+        const pick = picks.find((p) => p.attrs.thing === `a${key.toUpperCase()}`);
+        const field = findChildren(pick, 'field').find((f) => f.attrs.id === 'aUser');
+        const score = Number(field?.attrs.user);
+        if (Number.isSafeInteger(score) && score > 0) base[key] = score;
+      }
+      if (Object.keys(base).length) parsedPrimary.actor.baseAbilities = base;
+    }
+  }
   const containers: Container[] = [...parsedPrimary.containers];
   const items: InventoryItem[] = [...parsedPrimary.items];
   const minions: Actor[] = [];
