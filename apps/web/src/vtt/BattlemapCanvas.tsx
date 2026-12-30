@@ -255,7 +255,8 @@ export function BattlemapCanvas(props: BattlemapCanvasProps) {
     bgLayer.addChild(boardBg);
 
     if (scene.mapAssetId) {
-      void Assets.load(`/api/assets/${scene.mapAssetId}`)
+      // The authenticated asset route has no image file extension for Pixi to detect.
+      void Assets.load({ src: `/api/assets/${scene.mapAssetId}`, loadParser: 'loadTextures' })
         .then((texture) => {
           if (!bgLayer.destroyed) {
             const sprite = new Sprite(texture);

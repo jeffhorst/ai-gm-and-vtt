@@ -269,7 +269,10 @@ export function App() {
         }
         const list = await vttApi.listCampaigns();
         if (cancelled) return;
-        let cid = list.campaigns[0]?.id ?? null;
+        const requested = new URLSearchParams(window.location.search).get('campaign');
+        let cid = requested ?? list.campaigns[0]?.id ?? null;
+        if (requested && !list.campaigns.some((campaign) => campaign.id === requested))
+          throw new Error('The requested campaign is unavailable to this account.');
         if (!cid) {
           if (!account.user.isAdmin)
             throw new Error(
@@ -277,7 +280,13 @@ export function App() {
             );
           cid = (await vttApi.seedDemo()).campaignId;
         }
-        const res = await vttApi.getCampaignState(cid, { viewAs: 'gm' });
+        // Start solo Nightshade in character, including on a fresh reload.
+        const res = await vttApi.getCampaignState(
+          cid,
+          cid === 'nightshade-ashes'
+            ? { viewAs: 'player', actorId: 'actor-dexter-nightshade' }
+            : { viewAs: 'gm' },
+        );
         if (cancelled) return;
         const loadedState = res.state;
         setUserId(account.user.id);
