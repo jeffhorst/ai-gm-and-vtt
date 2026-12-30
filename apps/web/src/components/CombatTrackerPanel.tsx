@@ -27,6 +27,7 @@ interface CombatTrackerPanelProps {
   readonly onModifyHp: (actorId: string, delta: number, reason: string) => void;
   readonly onAddCondition: (actorId: string, name: string, rounds: number | null) => void;
   readonly onRemoveCondition: (actorId: string, conditionId: string) => void;
+  readonly onRestParty: (hours: number) => Promise<void>;
 }
 
 export function CombatTrackerPanel(props: CombatTrackerPanelProps) {
@@ -43,10 +44,38 @@ export function CombatTrackerPanel(props: CombatTrackerPanelProps) {
     onModifyHp,
     onAddCondition,
     onRemoveCondition,
+    onRestParty,
   } = props;
 
   const [condChoice, setCondChoice] = useState<string>('shaken');
   const [condRounds, setCondRounds] = useState<string>('2');
+
+  const campCard = perspective === 'gm' && (
+    <div className="flex items-center justify-between gap-2 rounded-lg border border-emerald-900/50 bg-emerald-950/20 p-2">
+      <div>
+        <div className="font-semibold text-emerald-200">Camp &amp; PF1e Recovery</div>
+        <div className="text-[10px] text-slate-400">
+          Natural HP heal, daily resources &amp; prepared spells
+        </div>
+      </div>
+      <div className="flex gap-1">
+        <button
+          type="button"
+          onClick={() => void onRestParty(8)}
+          className="rounded bg-emerald-700/80 px-2 py-1 text-[10px] font-bold text-white hover:bg-emerald-600"
+        >
+          Rest 8h
+        </button>
+        <button
+          type="button"
+          onClick={() => void onRestParty(24)}
+          className="rounded bg-slate-800 px-2 py-1 text-[10px] text-emerald-200 hover:bg-slate-700"
+        >
+          24h
+        </button>
+      </div>
+    </div>
+  );
 
   if (!combat || !combat.active) {
     return (
@@ -67,6 +96,7 @@ export function CombatTrackerPanel(props: CombatTrackerPanelProps) {
             </button>
           )}
         </div>
+        {campCard}
       </div>
     );
   }
@@ -233,6 +263,7 @@ export function CombatTrackerPanel(props: CombatTrackerPanelProps) {
           );
         })}
       </div>
+      {campCard}
     </div>
   );
 }

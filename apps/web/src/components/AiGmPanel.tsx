@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { vttApi } from '../lib/api.js';
-import { fieldSurface } from './panel-styles.js';
+import { cardSurface, fieldSurface } from './panel-styles.js';
 
 interface AiGmPanelProps {
   readonly campaignId: string;
@@ -331,14 +331,14 @@ export function AiGmPanel(props: AiGmPanelProps) {
       </div>
 
       {/* Collapsible GM Tool Trace Inspector */}
-      <div className="rounded-lg border border-slate-800 bg-slate-900/60 p-2">
+      <div className={cardSurface}>
         <button
           type="button"
+          aria-expanded={showTraces}
           onClick={() => setShowTraces((v) => !v)}
-          className="flex w-full items-center justify-between text-[10px] font-semibold uppercase tracking-wide text-amber-300"
+          className="flex w-full items-center justify-between text-[11px] font-semibold uppercase tracking-wide text-amber-300"
         >
           <span>GM Tool Trace Inspector ({traces.length})</span>
-          <span>{showTraces ? '▾' : '▸'}</span>
         </button>
 
         {showTraces && (

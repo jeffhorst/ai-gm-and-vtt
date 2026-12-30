@@ -3,7 +3,29 @@ import { computeEncumbrance } from '@aigm/rules-pf1e';
 import { useMemo, useState } from 'react';
 import { Modal } from './Modal.js';
 
-interface PartyGearPanelProps {
+import { type Acquisition, GearShop, ItemLore } from './GearShop.js';
+import './gear.css';
+
+const slots: Record<string, [string, string]> = {
+  weapon: ['Main hand', 'M3 21l6-6m-4-2 6 6m-4-6L17 3l4-1-1 5-10 10Z'],
+  shield: ['Off hand', 'M12 2 3 6v5q0 7 9 11 9-4 9-11V6Z M12 3v18'],
+  armor: ['Armor', 'M8 3q4 7 8 0l5 3-3 6v8H6v-8L3 6Z M6 14h12'],
+  body: ['Body', 'M8 3q4 5 8 0l6 4-3 5-3-2 2 11H6l2-11-3 2-3-5Z'],
+  head: ['Head', 'M3 15V9a9 7 0 0 1 18 0v6l-5 5v-8H8v8ZM3 10h18'],
+  headband: ['Headband', 'M2 8h7l3-3 3 3h7v7h-7l-3 3-3-3H2ZM9 12l3-4 3 4-3 4Z'],
+  eyes: ['Eyes', 'M2 12Q12-3 22 12 12 27 2 12ZM8 12a4 4 0 1 0 8 0 4 4 0 1 0-8 0'],
+  neck: ['Neck', 'M3 3q0 10 9 11 9-1 9-11M12 14l4 4-4 4-4-4Z'],
+  shoulders: ['Shoulders', 'M8 3h8l4 4 2 11-5 3-5-12-5 12-5-3L4 7Z M7 6h10'],
+  chest: ['Chest', 'M7 3l5 10 5-10 4 4-3 4v10H6V11L3 7Z M12 13v8'],
+  wrists: ['Wrists', 'M4 4h16l-2 16H6ZM5 8h14M6 16h12'],
+  hands: ['Hands', 'M6 19l-4-8 2-2 4 4V4h3v6-8h3v8-6h3v7-4h3v9l-3 5H8Z'],
+  ring: ['Ring 1', 'M7 8a8 8 0 1 0 10 0M7 5l2-3h6l2 3-5 6Z'],
+  ring2: ['Ring 2', 'M7 8a8 8 0 1 0 10 0M7 5l2-3h6l2 3-5 6Z'],
+  belt: ['Belt', 'M2 8h20v8H2ZM8 6h8v12H8ZM12 12h4'],
+  feet: ['Feet', 'M5 3h9v10l7 3v5H4ZM5 7h9M5 18h15'],
+};
+
+interface PartyGearPanelProps extends Acquisition {
   readonly actors: readonly Actor[];
   readonly containers: readonly Container[];
   readonly items: readonly InventoryItem[];
@@ -152,149 +174,257 @@ export function PartyGearPanel(props: PartyGearPanelProps) {
     return containers.filter((c) => c.ownerActorId === targetOwner);
   }, [containers, effectiveOwnerId]);
 
-  const equippedItems = ownerItems.filter((i) => i.equippedSlot !== null);
-  const looseItems = ownerItems.filter((i) => i.equippedSlot === null && i.containerId === null);
+  const looseItems = ownerItems.filter((i) => i.containerId === null);
   const unclaimedDrops = lootDrops.filter((d) => !d.claimed);
 
-  const renderItemRow = (item: InventoryItem) => {
-    const isUpdated = updatedEntityIds.has(item.id);
-    const currentDestKey = `${item.ownerActorId ?? 'stash'}::${item.containerId ?? ''}`;
-    const isConsumable =
-      item.charges !== null ||
-      item.name.toLowerCase().includes('potion') ||
-      item.name.toLowerCase().includes('scroll') ||
-      item.name.toLowerCase().includes('ration') ||
-      item.name.toLowerCase().includes('alchemist');
+  const [shop, setShop] = useState<'buy' | 'add' | null>(null);
+  const [detailId, setDetailId] = useState('');
+  const [picker, setPicker] = useState('');
+  const detail = items.find((i) => i.id === detailId);
+  const carried = items.filter((i) => activeOwner && i.ownerActorId === activeOwner.id);
+  const worn = carried.filter((i) => i.equippedSlot);
+  const empty = Object.keys(slots).filter((key) => !worn.some((i) => i.equippedSlot === key));
+  const [showEmpty, setShowEmpty] = useState(false);
+  const label = (key: string) => slots[key]?.[0] ?? key;
+  const slotTile = (key: string, item?: InventoryItem) => (
+    <button
+      type="button"
+      key={item?.id ?? key}
+      title={`${label(key)} · ${item?.name ?? 'Choose an item'}`}
+      className={`gear-slot ${!item ? 'empty' : item.isMagic ? 'magic' : ''}`}
+      onClick={() => (item ? setDetailId(item.id) : setPicker(key))}
+    >
+      <svg
+        aria-hidden="true"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.6"
+        strokeLinejoin="round"
+        strokeLinecap="round"
+      >
+        <path d={slots[key]?.[1] ?? 'M12 2 3 12l9 10 9-10Z'} />
+      </svg>
+      <span className="min-w-0">
+        <span className="gear-caption block">{label(key)}</span>
+        <span className="block truncate">
+          {item ? (item.isMagic ? '✦ ' : '') + item.name : '+ Equip'}
+        </span>
+      </span>
+    </button>
+  );
 
+  const renderItemRow = (item: InventoryItem) => {
+    const updated = updatedEntityIds.has(item.id);
     return (
       <div
         key={item.id}
-        onMouseEnter={() => isUpdated && onAcknowledge(item.id)}
-        className={`flex flex-col gap-1.5 rounded-md border p-2 ${
-          isUpdated ? 'border-sky-500/60 bg-sky-950/20' : 'border-slate-800/80 bg-slate-950/60'
-        }`}
+        className={`gear-row ${item.isMagic ? 'magic ' : ''}${updated ? 'updated' : ''}`}
+        onMouseEnter={() => updated && onAcknowledge(item.id)}
       >
-        <div className="flex items-start justify-between gap-2">
-          <div className="min-w-0">
-            <div className="truncate font-medium text-slate-100">
-              {item.name}
-              {item.charges !== null && (
-                <span className="ml-1 rounded bg-purple-900/60 px-1 py-0.5 text-[10px] text-purple-200">
-                  {item.charges}
-                  {item.maxCharges ? `/${item.maxCharges}` : ''} chg
-                </span>
-              )}
-              {isUpdated && (
-                <span className="ml-1 rounded bg-sky-500/20 px-1 py-0.5 text-[9px] font-bold text-sky-300">
-                  UPDATED
-                </span>
-              )}
-            </div>
-            <div className="text-[10px] text-slate-400">
-              {(item.weightEachLb * item.quantity).toFixed(1)} lb
-              {item.valueGp > 0 ? ` • ${item.valueGp} gp` : ''}
-              {item.equippedSlot ? ` • Equipped (${item.equippedSlot})` : ''}
-              {!item.identified && ' • Unidentified'}
-            </div>
-          </div>
-
-          <div className="flex shrink-0 items-center gap-1">
-            {item.equippedSlot ? (
-              <button
-                type="button"
-                onClick={() => onUnequipItem(item.id)}
-                className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-300 hover:bg-slate-700"
-              >
-                Unequip
-              </button>
-            ) : (
-              item.ownerActorId && (
-                <button
-                  type="button"
-                  onClick={() => onEquipItem(item.id, 'worn')}
-                  className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-amber-200 hover:bg-slate-700"
-                >
-                  Equip
-                </button>
-              )
-            )}
-            {isConsumable && (
-              <button
-                type="button"
-                onClick={() => onConsumeItem(item.id)}
-                className="rounded bg-purple-900/60 px-1.5 py-0.5 text-[10px] text-purple-200 hover:bg-purple-800"
-              >
-                Use
-              </button>
-            )}
-          </div>
-        </div>
-
-        <div className="flex items-center gap-1.5 text-[11px]">
-          <span className="mr-1 text-slate-400">Qty</span>
-          <button
-            type="button"
-            aria-label={`Decrease ${item.name}`}
-            disabled={pending !== null || item.quantity === 0}
-            onClick={() => void changeQuantity(item, -1)}
-            className="size-7 rounded bg-slate-800 text-base text-slate-100 hover:bg-slate-700 disabled:opacity-40"
-          >
-            −
-          </button>
-          <output
-            aria-label={`Quantity of ${item.name}`}
-            className="min-w-6 text-center font-mono text-xs text-amber-200"
-          >
-            {item.quantity}
-          </output>
-          <button
-            type="button"
-            aria-label={`Increase ${item.name}`}
-            disabled={pending !== null}
-            onClick={() => void changeQuantity(item, 1)}
-            className="size-7 rounded bg-slate-800 text-base text-slate-100 hover:bg-slate-700 disabled:opacity-40"
-          >
-            +
-          </button>
-          <button
-            type="button"
-            aria-label={`Remove ${item.name}`}
-            disabled={pending !== null}
-            onClick={() => setRemoving(item)}
-            className="ml-auto rounded px-2 py-1.5 text-rose-300 hover:bg-rose-950 disabled:opacity-40"
-          >
-            Remove
-          </button>
-        </div>
-
-        {/* 1-Click Transfer Selector */}
-        <div className="flex items-center gap-1.5 text-[10px]">
-          <span className="text-slate-500">Move to:</span>
-          <select
-            aria-label={`Move ${item.name}`}
-            value={currentDestKey}
-            onChange={(e) => {
-              const found = destinationOptions.find((o) => o.key === e.target.value);
-              if (found) {
-                onTransferItem(item.id, found.ownerId, found.containerId);
-              }
-            }}
-            className="min-w-0 flex-1 rounded border border-slate-800 bg-slate-900 px-1.5 py-0.5 text-[10px] text-slate-200"
-          >
-            {destinationOptions.map((opt) => (
-              <option key={opt.key} value={opt.key}>
-                {opt.label}
-              </option>
-            ))}
-          </select>
-        </div>
+        <button
+          type="button"
+          onClick={() => setDetailId(item.id)}
+          title={`${item.name} · View details`}
+          className="min-w-0 flex-1 px-1 text-left"
+        >
+          <span className="block truncate font-medium">
+            {item.isMagic && <span aria-label="Magic item">✦ </span>}
+            {item.name}
+          </span>
+          <span className="block truncate text-[10px] text-slate-400">
+            {item.equippedSlot && `${label(item.equippedSlot)} · `}
+            {Number((item.weightEachLb * item.quantity).toFixed(3))} lb
+            {item.charges !== null && ` · ${item.charges} charges`}
+            {!item.identified && ' · Unidentified'}
+            {updated && ' · Updated'}
+          </span>
+        </button>
+        <button
+          type="button"
+          className="step"
+          aria-label={`Decrease ${item.name}`}
+          disabled={pending !== null || !item.quantity}
+          onClick={() => void changeQuantity(item, -1)}
+        >
+          −
+        </button>
+        <output aria-label={`Quantity of ${item.name}`} className="min-w-5 text-center font-mono">
+          {item.quantity}
+        </output>
+        <button
+          type="button"
+          className="step"
+          aria-label={`Increase ${item.name}`}
+          disabled={pending !== null}
+          onClick={() => void changeQuantity(item, 1)}
+        >
+          +
+        </button>
+        <button
+          type="button"
+          className="h-7 w-6 text-slate-400"
+          aria-label={`Manage ${item.name}`}
+          onClick={() => setDetailId(item.id)}
+        >
+          •••
+        </button>
       </div>
     );
   };
-
   return (
     <div className="flex flex-col gap-2.5 text-xs">
-      {/* Unclaimed Encounter Loot Drawer */}
+      {shop && (
+        <GearShop
+          owner={activeOwner?.name ?? 'Party stash'}
+          ownerId={activeOwner?.id ?? null}
+          purse={activeOwner?.currency ?? partyTreasury}
+          initialBuy={shop === 'buy'}
+          onAcquire={props.onAcquire}
+          close={() => setShop(null)}
+        />
+      )}
+      {picker && (
+        <Modal title={`Equip · ${label(picker)}`} onDismiss={() => setPicker('')}>
+          <div className="gear-dialog">
+            <div className="flex justify-between">
+              <h2>{label(picker)}</h2>
+              <button type="button" onClick={() => setPicker('')}>
+                Cancel
+              </button>
+            </div>
+            <p>Choose an item to equip</p>
+            {carried
+              .filter((i) => !i.equippedSlot && i.quantity > 0)
+              .map((i) => (
+                <button
+                  type="button"
+                  key={i.id}
+                  className={`gear-secondary text-left ${i.isMagic ? '!text-violet-200' : ''}`}
+                  onClick={() => {
+                    onEquipItem(i.id, picker);
+                    setPicker('');
+                  }}
+                >
+                  {i.isMagic ? '✦ ' : ''}
+                  {i.name}
+                </button>
+              ))}
+            {!carried.some((i) => !i.equippedSlot && i.quantity > 0) && (
+              <p>No unequipped gear available.</p>
+            )}
+          </div>
+        </Modal>
+      )}
+      {detail && (
+        <Modal title={detail.name} onDismiss={() => setDetailId('')}>
+          <div className="gear-dialog">
+            <div className="flex items-start justify-between gap-2">
+              <h2 className={detail.isMagic ? 'text-violet-200' : ''}>
+                {detail.isMagic ? '✦ ' : ''}
+                {detail.name}
+              </h2>
+              <button type="button" onClick={() => setDetailId('')}>
+                Close
+              </button>
+            </div>
+            <div className="flex flex-wrap gap-2 text-amber-200">
+              {detail.isMagic && <span className="text-violet-300">Magic item ·</span>} Qty{' '}
+              {detail.quantity} · {detail.weightEachLb} lb each · {detail.valueGp} gp each
+              {detail.charges !== null && (
+                <span>
+                  {' '}
+                  · {detail.charges}
+                  {detail.maxCharges ? `/${detail.maxCharges}` : ''} charges
+                </span>
+              )}
+            </div>
+            {detail.ownerActorId && (
+              <label>
+                Equipment slot
+                <select
+                  value={detail.equippedSlot ?? ''}
+                  onChange={(e) => {
+                    if (e.target.value) onEquipItem(detail.id, e.target.value);
+                    else onUnequipItem(detail.id);
+                  }}
+                >
+                  <option value="">Unequipped</option>
+                  {detail.equippedSlot && !slots[detail.equippedSlot] && (
+                    <option value={detail.equippedSlot}>{detail.equippedSlot}</option>
+                  )}
+                  {Object.keys(slots).map((key) => {
+                    const other = worn.find((i) => i.id !== detail.id && i.equippedSlot === key);
+                    return (
+                      <option key={key} value={key} disabled={!!other}>
+                        {label(key)}
+                        {other ? ` · ${other.name}` : ''}
+                      </option>
+                    );
+                  })}
+                </select>
+              </label>
+            )}
+            <label>
+              Move to
+              <select
+                aria-label={`Move ${detail.name}`}
+                value={`${detail.ownerActorId ?? 'stash'}::${detail.containerId ?? ''}`}
+                onChange={(e) => {
+                  const dest = destinationOptions.find((d) => d.key === e.target.value);
+                  if (dest) {
+                    onTransferItem(detail.id, dest.ownerId, dest.containerId);
+                    setDetailId('');
+                  }
+                }}
+              >
+                {destinationOptions.map((d) => (
+                  <option key={d.key} value={d.key}>
+                    {d.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <div className="flex items-center gap-2">
+              {detail.equippedSlot && (
+                <button
+                  type="button"
+                  className="gear-secondary"
+                  onClick={() => onUnequipItem(detail.id)}
+                >
+                  Unequip
+                </button>
+              )}
+              {(detail.charges !== null || /potion|scroll|ration|alchemist/i.test(detail.name)) && (
+                <button
+                  type="button"
+                  className="gear-primary"
+                  onClick={() => {
+                    onConsumeItem(detail.id);
+                    setDetailId('');
+                  }}
+                >
+                  Use
+                </button>
+              )}
+              <button
+                type="button"
+                className="ml-auto p-2 text-rose-300"
+                aria-label={`Remove ${detail.name}`}
+                onClick={() => {
+                  setDetailId('');
+                  setRemoving(detail);
+                }}
+              >
+                Remove
+              </button>
+            </div>
+            <div className="gear-caption border-t border-slate-700 pt-3">Description</div>
+            <ItemLore key={detail.id} item={detail} />
+          </div>
+        </Modal>
+      )}
+
       {removing && (
         <Modal title="Remove gear" busy={pending !== null} onDismiss={() => setRemoving(null)}>
           <div className="mx-auto max-w-sm rounded-xl border border-slate-700 bg-slate-900 p-4 text-sm text-slate-100 shadow-xl">
@@ -478,6 +608,37 @@ export function PartyGearPanel(props: PartyGearPanelProps) {
         )}
       </div>
 
+      {props.canAcquire && (
+        <div className="grid grid-cols-2 gap-2">
+          <button type="button" className="gear-primary" onClick={() => setShop('buy')}>
+            Buy gear
+          </button>
+          <button type="button" className="gear-secondary" onClick={() => setShop('add')}>
+            + Add item
+          </button>
+        </div>
+      )}
+      {activeOwner && (
+        <section aria-label="Equipment slots">
+          <div className="mb-1 flex items-center justify-between">
+            <h3 className="gear-caption">Equipment slots · {worn.length} equipped</h3>
+            {!!worn.length && (
+              <button
+                type="button"
+                className="p-1 text-[11px] text-sky-300"
+                aria-expanded={showEmpty}
+                onClick={() => setShowEmpty(!showEmpty)}
+              >
+                {showEmpty ? 'Hide empty' : `Show empty (${empty.length})`}
+              </button>
+            )}
+          </div>
+          <div className="grid grid-cols-2 gap-1">
+            {worn.map((i) => slotTile(i.equippedSlot ?? 'worn', i))}
+            {(showEmpty || !worn.length) && empty.map((key) => slotTile(key))}
+          </div>
+        </section>
+      )}
       {/* Item Search */}
       <input
         type="text"
@@ -486,16 +647,6 @@ export function PartyGearPanel(props: PartyGearPanelProps) {
         placeholder="Filter gear, potions, wands..."
         className="rounded border border-slate-700 bg-slate-950 px-2 py-1 text-xs text-slate-100 placeholder:text-slate-500"
       />
-
-      {/* Equipped Gear */}
-      {equippedItems.length > 0 && (
-        <div className="flex flex-col gap-1">
-          <div className="text-[10px] font-semibold uppercase tracking-wide text-amber-300">
-            Equipped ({equippedItems.length})
-          </div>
-          {equippedItems.map(renderItemRow)}
-        </div>
-      )}
 
       {/* Containers */}
       {ownerContainers.map((cont) => {
@@ -525,9 +676,7 @@ export function PartyGearPanel(props: PartyGearPanelProps) {
       {/* Loose Carried / Stash Items */}
       <div className="flex flex-col gap-1">
         <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
-          {activeOwner
-            ? `Loose Carried (${looseItems.length})`
-            : `Stash Items (${looseItems.length})`}
+          {activeOwner ? `Inventory (${looseItems.length})` : `Stash Items (${looseItems.length})`}
         </div>
         {looseItems.length === 0 ? (
           <p className="text-[11px] italic text-slate-500">No items here.</p>

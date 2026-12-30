@@ -1,0 +1,125 @@
+.gear-dialog {
+  display: grid;
+  gap: 14px;
+  padding: 20px;
+  background: #101a2c;
+  border: 1px solid #384963;
+  border-radius: 16px;
+  font-size: 13px;
+  color: #e2e8f0;
+}
+.gear-dialog h2 {
+  font-size: 18px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.gear-dialog input:not([type="checkbox"]),
+.gear-dialog textarea,
+.gear-dialog select {
+  width: 100%;
+  min-width: 0;
+  display: block;
+  margin-top: 4px;
+  border-radius: 6px;
+  background: #080f1f;
+  border: 1px solid #374862;
+  padding: 8px;
+  color: #f1f5f9;
+}
+.gear-primary,
+.gear-secondary {
+  padding: 7px 10px;
+  border-radius: 6px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.gear-primary {
+  background: #fcd486;
+  color: #231606;
+}
+.gear-secondary {
+  background: #23324a;
+  color: #deebff;
+}
+.gear-dialog button:hover,
+.gear-primary:hover,
+.gear-secondary:hover {
+  filter: brightness(1.15);
+}
+.gear-dialog button:disabled,
+.gear-row button:disabled {
+  opacity: 0.45;
+}
+.gear-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  border: 1px solid #1e2b41;
+  background: #0a1222;
+  border-radius: 7px;
+  padding: 3px 5px;
+  min-height: 42px;
+}
+.gear-row:hover,
+.gear-slot:hover {
+  border-color: #7183a0;
+}
+.gear-row button {
+  cursor: pointer;
+}
+.gear-row .step {
+  height: 26px;
+  width: 24px;
+  border-radius: 5px;
+  color: #c9d9ef;
+  background: #1b2940;
+  font-size: 15px;
+}
+.gear-row .step:hover {
+  background: #344868;
+}
+.gear-slot {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px;
+  text-align: left;
+  border-radius: 7px;
+  border: 1px solid #34465e;
+  background: #111f33;
+  cursor: pointer;
+}
+.gear-slot.empty {
+  border-style: dashed;
+  background: transparent;
+  color: #94a3b8;
+}
+.gear-slot svg {
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+  color: #d4b87e;
+}
+.gear-slot.empty svg {
+  color: #64748b;
+}
+.gear-row.magic,
+.gear-slot.magic {
+  background: linear-gradient(105deg, #251c40, #111629);
+  border-color: #594481;
+  color: #dfc9ff;
+}
+.gear-slot.magic svg {
+  color: #c4a1ff;
+}
+.gear-row.updated {
+  border-color: #38bdf8;
+}
+.gear-caption {
+  font-size: 10px;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+  font-weight: 600;
+  color: #a5b5cf;
+}

@@ -40,6 +40,74 @@ afterEach(async () => {
   await srv.close();
 });
 
+it('spends one owned bolt per shot across attacks, physical rolls, retries and undo', async () => {
+  const name = 'Light crossbow';
+  const ammunition = { name: 'Crossbow bolts', preferredContainerId: 'case' };
+  const weapon = { id: 'xbow', name, kind: 'ranged', attackBonus: '+2', damage: '1d8', ammunition };
+  const actor = state().actors[raider];
+  if (!actor) throw new Error('Missing attacker');
+  const setup = async (type: string, payload: Record<string, unknown>, opId: string) =>
+    expect((await post('/commands', { type, payload, opId })).statusCode).toBe(200);
+  await setup(
+    'actor.upsert',
+    { actor: { ...actor, attacks: [...actor.attacks, weapon] } },
+    'equip',
+  );
+  await setup(
+    'inventory.upsert_container',
+    { container: { id: 'case', name: 'Bolt case', ownerActorId: raider } },
+    'case',
+  );
+  for (const id of ['reserve', 'ready', 'other']) {
+    await setup(
+      'inventory.upsert_item',
+      {
+        item: {
+          id,
+          name: ammunition.name,
+          quantity: id === 'reserve' ? 2 : 1,
+          containerId: id === 'ready' ? 'case' : null,
+          ownerActorId: id === 'other' ? target : raider,
+        },
+      },
+      id,
+    );
+  }
+  const rng = vi.spyOn(Math, 'random').mockReturnValue(0.01);
+  const miss = await attack('miss', name);
+  expect(miss.json().result.hit).toBe(false);
+  expect(state().items.ready).toBeUndefined();
+  expect((await attack('miss', name)).json()).toEqual(miss.json());
+  expect(state().items.reserve?.quantity).toBe(2);
+  srv.engine.undo(id, gm());
+  expect(state().items.ready?.quantity).toBe(1);
+  srv.engine.redo(id, gm());
+  rng.mockReturnValue(0.99);
+  const args = { attackerId: raider, targetId: target, attackName: name };
+  const hit = await post('/ai/tools/resolve_attack', { args, opId: 'ai-shot' });
+  expect(hit.json().result.data.hit).toBe(true);
+  expect(state().items.reserve?.quantity).toBe(1);
+  const physical = {
+    opId: 'manual',
+    request: {
+      campaignId: id,
+      actorId: raider,
+      requestId: 'manual',
+      attackId: 'xbow',
+      label: name,
+      diceSides: [20],
+      modifierTotal: 2,
+    },
+    reportedFaces: [6],
+  };
+  expect((await post('/rules/physical-roll', physical)).statusCode).toBe(200);
+  expect(state().items.reserve).toBeUndefined();
+  const before = state();
+  expect((await attack('empty', name)).json().error).toMatch(/out of ammunition/i);
+  expect(state()).toEqual(before);
+  expect(state().items.other?.quantity).toBe(1);
+});
+
 it('replays the original miss before rerolling and rejects conflicting input', async () => {
   const before = hp();
   const rng = vi.spyOn(Math, 'random').mockReturnValue(0.01);

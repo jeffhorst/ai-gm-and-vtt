@@ -33,7 +33,7 @@ describe('@aigm/server Phase 0 smoke tests', () => {
       expect(body.ruleset).toBe('pf1e');
       expect(body.renderer).toBe('2d-pixijs-v8');
       expect(body.campaignDb.ready).toBe(true);
-      expect(body.campaignDb.schemaVersion).toBe('2');
+      expect(body.campaignDb.schemaVersion).toBe('3');
       expect(body.pf1eDb.mounted).toBe(false);
     } finally {
       await server.close();
@@ -94,8 +94,8 @@ it('upgrades a pre-ledger campaign twice without changing its contents and refus
           .prepare('SELECT version FROM _schema_migrations ORDER BY version')
           .pluck()
           .all(),
-      ).toEqual([1, 2]);
-      if (i === 1) handle.sqlite.exec("INSERT INTO _schema_migrations VALUES (3,'future')");
+      ).toEqual([1, 2, 3]);
+      if (i === 1) handle.sqlite.exec("INSERT INTO _schema_migrations VALUES (4,'future')");
     } finally {
       handle.close();
     }

@@ -140,6 +140,7 @@ export interface Pf1eCompendiumRuleRow {
   readonly structuredJson: string;
   readonly sourceBook: string;
   readonly publisher: string;
+  readonly spellLevel?: number;
 }
 
 export interface Pf1eCodexNodeRow {
@@ -156,6 +157,8 @@ export interface CompendiumSearchFilters {
   readonly category?: string;
   readonly subcategory?: string;
   readonly sourceBook?: string;
+  readonly spellClass?: string;
+  readonly spellLevel?: number;
   readonly crMin?: number;
   readonly crMax?: number;
   readonly limit?: number;

@@ -15,6 +15,7 @@ import { registerCampaignRoutes } from './routes/campaign-routes.js';
 import { registerCompendiumRoutes } from './routes/compendium-routes.js';
 import { registerMemoryAndOverlandRoutes } from './routes/memory-overland-routes.js';
 import { registerRulesRoutes } from './routes/rules-routes.js';
+import { registerTtsRoutes } from './routes/tts-routes.js';
 import { registerWsRoutes } from './routes/ws-routes.js';
 import { runtimePorts } from './runtime.js';
 
@@ -128,6 +129,7 @@ export async function buildServer(config: ServerConfig): Promise<BuiltServer> {
   registerRulesRoutes({ app, auth, engine, allowSoloFallback });
   registerMemoryAndOverlandRoutes({ app, auth, engine, memory, allowSoloFallback });
   registerAiRoutes({ app, auth, aiService, allowSoloFallback });
+  registerTtsRoutes(app);
   registerWsRoutes({ app, auth, engine, aiService, allowSoloFallback });
 
   return {

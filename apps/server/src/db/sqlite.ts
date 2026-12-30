@@ -425,6 +425,14 @@ const migrations = [
  'faction.advance_clock','channel.create','message.post')
  BEGIN DELETE FROM memory_index_ready WHERE campaign_id=NEW.campaign_id; END;`);
   },
+  (sqlite: Database.Database) => {
+    sqlite.exec(`DROP TRIGGER IF EXISTS invalidate_memory;
+ CREATE TRIGGER invalidate_memory AFTER INSERT ON domain_events
+ WHEN NEW.type IN ('campaign.undo','campaign.redo','module.import','chapter.compact','journal.upsert',
+ 'journal.delete','quest.upsert','npc.upsert','npc.update_attitude','atlas.upsert_hex','faction.upsert_clock',
+ 'faction.advance_clock','channel.create','message.post')
+ BEGIN DELETE FROM memory_index_ready WHERE campaign_id=NEW.campaign_id; END;`);
+  },
 ];
 
 function migrate(sqlite: Database.Database) {

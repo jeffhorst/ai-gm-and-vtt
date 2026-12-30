@@ -1,6 +1,7 @@
 import type { Pf1eCodexNodeRow } from '@aigm/rules-pf1e';
 import { useEffect, useState } from 'react';
 import { type CompendiumSearchItem, type RuleExcerptResponse, vttApi } from '../lib/api.js';
+import { inputSurface } from './panel-styles.js';
 
 interface CompendiumPanelProps {
   readonly canSpawn: boolean;
@@ -148,7 +149,7 @@ export function CompendiumPanel(props: CompendiumPanelProps) {
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search PF1e spells, monsters, feats, rules..."
-            className="rounded border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs text-slate-100 placeholder:text-slate-500"
+            className={`${inputSurface} px-2 py-1.5 text-xs`}
           />
           <div className="flex flex-wrap gap-1">
             {CATEGORY_TABS.map((cat) => (

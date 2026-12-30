@@ -41,6 +41,7 @@ export const RollModeSchema = z.enum(['digital', 'physical']);
 export type RollMode = z.infer<typeof RollModeSchema>;
 
 export const PendingRollRequestSchema = z.object({
+  attackId: EntityIdSchema.optional(),
   requestId: EntityIdSchema,
   campaignId: EntityIdSchema,
   actorId: EntityIdSchema,

@@ -64,6 +64,50 @@ export const SavingThrowsSchema = z.object({
 });
 export type SavingThrows = z.infer<typeof SavingThrowsSchema>;
 
+export const SheetModifierTargetSchema = z.enum([
+  'hp_max',
+  'str',
+  'dex',
+  'con',
+  'int',
+  'wis',
+  'cha',
+  'ac',
+  'fort',
+  'ref',
+  'will',
+  'all_saves',
+  'initiative',
+  'bab',
+  'cmb',
+  'cmd',
+]);
+export type SheetModifierTarget = z.infer<typeof SheetModifierTargetSchema>;
+
+export const SheetModifierSchema = z.object({
+  id: z.string().min(1),
+  label: z.string().min(1),
+  target: SheetModifierTargetSchema,
+  value: z.number().int(),
+  bonusType: z.string().default('untyped'),
+  enabled: z.boolean().default(true),
+});
+export type SheetModifier = z.infer<typeof SheetModifierSchema>;
+
+export const AttackModifierSchema = z.object({
+  id: z.string().min(1),
+  label: z.string().min(1),
+  attackBonus: z.number().int().default(0),
+  damageBonus: z.number().int().default(0),
+  damageDice: z.string().default(''),
+  damageType: z.string().default(''),
+  bonusType: z.string().default('untyped'),
+  multipliesOnCrit: z.boolean().default(false),
+  appliesTo: z.enum(['all', 'melee', 'ranged']).default('all'),
+  enabled: z.boolean().default(true),
+});
+export type AttackModifier = z.infer<typeof AttackModifierSchema>;
+
 export const AttackEntrySchema = z.object({
   id: EntityIdSchema,
   name: z.string().min(1),
@@ -72,8 +116,24 @@ export const AttackEntrySchema = z.object({
   damage: z.string().default('1d4'),
   crit: z.string().default('20/x2'),
   damageType: z.string().default(''),
+  hidden: z.boolean().optional(),
+  ammunition: z
+    .object({
+      name: z.string().trim().min(1),
+      preferredContainerId: EntityIdSchema.optional(),
+    })
+    .optional(),
+  modifiers: z.array(AttackModifierSchema).optional(),
 });
 export type AttackEntry = z.infer<typeof AttackEntrySchema>;
+
+export const AbilityFeatureSchema = z.object({
+  name: z.string().min(1),
+  description: z.string().default(''),
+  level: z.number().int().positive().default(1),
+  source: z.string().optional(),
+});
+export type AbilityFeature = z.infer<typeof AbilityFeatureSchema>;
 
 export const SkillEntrySchema = z.object({
   name: z.string().min(1),
@@ -103,6 +163,15 @@ export const SpellEntrySchema = z.object({
   compendiumSlug: z.string().nullable().default(null),
 });
 export type SpellEntry = z.infer<typeof SpellEntrySchema>;
+
+export const SpellbookSchema = z.object({
+  id: EntityIdSchema,
+  name: z.string().min(1),
+  pagesMax: z.number().int().positive().default(100),
+  notes: z.string().default(''),
+  spells: z.array(SpellEntrySchema).default([]),
+});
+export type Spellbook = z.infer<typeof SpellbookSchema>;
 
 export const ActiveConditionSchema = z.object({
   id: EntityIdSchema,
@@ -182,6 +251,7 @@ export const ActorSchema = z.object({
     })
     .optional(),
   alignment: z.string().default('N'),
+  deity: z.string().optional(),
   classSummary: z.string().default(''),
   level: z.number().int().min(0).default(1),
   size: Pf1eSizeSchema.default('Medium'),
@@ -212,14 +282,25 @@ export const ActorSchema = z.object({
   baseAbilities: AbilityScoresSchema.partial().optional(),
   racialAbilityChoice: AbilityScoresSchema.keyof().optional(),
   attacks: z.array(AttackEntrySchema).default([]),
+  combatModifiers: z.array(AttackModifierSchema).optional(),
+  sheetModifiers: z.array(SheetModifierSchema).optional(),
   skills: z.array(SkillEntrySchema).default([]),
   feats: z.array(z.string()).default([]),
+  featDescriptions: z.record(z.string()).optional(),
+  featLevels: z.record(z.number().int().positive()).optional(),
   traits: z.array(z.string()).default([]),
+  traitDescriptions: z.record(z.string()).optional(),
+  traitLevels: z.record(z.number().int().positive()).optional(),
   languages: z.array(z.string()).default([]),
+  classAbilities: z.array(AbilityFeatureSchema).optional(),
+  racialAbilities: z.array(AbilityFeatureSchema).optional(),
+  excludedRacialAbilities: z.array(z.string()).optional(),
   specialAbilities: z.array(z.string()).default([]),
+  specialAbilityDetails: z.array(AbilityFeatureSchema).optional(),
   oppositionSchools: z.array(z.string()).default([]),
   spellsPrepared: z.array(SpellEntrySchema).default([]),
   spellsKnown: z.array(SpellEntrySchema).default([]),
+  spellbooks: z.array(SpellbookSchema).optional(),
   trackedResources: z.array(TrackedResourceSchema).default([]),
   conditions: z.array(ActiveConditionSchema).default([]),
   currency: CurrencyPurseSchema.default({}),
@@ -349,6 +430,9 @@ export const JournalEntrySchema = z.object({
   title: z.string().min(1),
   kind: z.enum(['handout', 'note', 'lore', 'chronicle']).default('note'),
   content: z.string().default(''),
+  folder: z.string().default(''),
+  tags: z.array(z.string()).default([]),
+  contextEnabled: z.boolean().default(true),
   revealed: z.boolean().default(true),
   visibility: VisibilityScopeSchema.default('party'),
   updatedAt: IsoTimestampSchema,

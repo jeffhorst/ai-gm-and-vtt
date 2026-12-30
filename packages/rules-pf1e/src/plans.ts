@@ -1,4 +1,9 @@
-import { type CampaignState, intersectScope } from '@aigm/domain';
+import {
+  AttackModifierSchema,
+  type CampaignState,
+  ammunitionForAttack,
+  intersectScope,
+} from '@aigm/domain';
 import { z } from 'zod';
 import { resolveAttack } from './actions.js';
 import { createSeededRng } from './dice.js';
@@ -10,6 +15,7 @@ export const AttackOptionsSchema = z.object({
   attackName: z.string().min(1),
   acKind: z.enum(['normal', 'touch', 'flatFooted']).default('normal'),
   damageReduction: z.number().int().min(0).default(0),
+  activeModifiers: z.array(AttackModifierSchema).optional(),
   seed: z.number().int().optional(),
 });
 
@@ -19,14 +25,22 @@ export function planAttack(state: CampaignState, input: z.output<typeof AttackOp
   const attacker = state.actors[input.attackerId];
   const target = state.actors[input.targetId];
   if (!attacker || !target) return null;
+  const weapon = attacker.attacks.find(
+    (a) => a.name.toLowerCase() === input.attackName.trim().toLowerCase(),
+  );
+  if (weapon?.ammunition) ammunitionForAttack(state, attacker.id, weapon);
   const result = resolveAttack({
     attacker,
     target,
     attackName: input.attackName,
     acKind: input.acKind,
     damageReduction: input.damageReduction,
+    activeModifiers: input.activeModifiers,
     rng: input.seed === undefined ? Math.random : createSeededRng(input.seed),
   });
+  const extraSummary = result.extraDamageRolls.length
+    ? ` (${result.extraDamageRolls.map((e) => `+${e.roll.total} ${e.label}`).join(', ')})`
+    : '';
   const damage =
     result.hit && result.finalDamage > 0
       ? {
@@ -37,6 +51,7 @@ export function planAttack(state: CampaignState, input: z.output<typeof AttackOp
         }
       : null;
   const roll = {
+    ...(weapon?.ammunition ? { attackId: weapon.id } : {}),
     label: `${attacker.name} attacks ${target.name} (${result.attackName})`,
     actorId: attacker.id,
     mode: 'digital',
@@ -44,7 +59,7 @@ export function planAttack(state: CampaignState, input: z.output<typeof AttackOp
     total: result.attackRoll.total,
     dc: result.targetAc,
     success: result.hit,
-    summary: `${attacker.name} ${result.hit ? 'hit' : 'missed'} ${target.name} (${result.attackRoll.total} vs AC ${result.targetAc})${result.hit ? ` for ${result.finalDamage} dmg` : ''}.`,
+    summary: `${attacker.name} ${result.hit ? 'hit' : 'missed'} ${target.name} (${result.attackRoll.total} vs AC ${result.targetAc})${result.hit ? ` for ${result.finalDamage} dmg${extraSummary}` : ''}.`,
     details: { result },
     visibility: intersectScope(attacker.visibility, target.visibility),
   };

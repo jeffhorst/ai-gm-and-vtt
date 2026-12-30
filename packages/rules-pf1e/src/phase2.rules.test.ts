@@ -7,14 +7,17 @@ import {
   applyConditionWithEscalation,
   computeAoeCells,
   computeEffectiveActorStats,
+  computeEffectiveAttack,
   computeEncumbrance,
   computeUndeadControlPool,
   createSeededRng,
+  deriveCombatToggles,
   hasLineOfSight,
   isFlankingTarget,
   maxHpBreakdown,
   measureGridDistanceFt,
   provokesAooOnMove,
+  resolveAttack,
   resolveGraveTouch,
   resolvePf1eLightAtPoint,
   resolvePhysicalRoll,
@@ -184,6 +187,16 @@ describe('Phase 2 Deterministic PF1e Rules Engine', () => {
     expect(baseEff.ac.normal.total).toBe(11);
     expect(baseEff.ac.touch.total).toBe(11);
     expect(baseEff.ac.flatFooted.total).toBe(10);
+    expect(baseEff.combat.initiative.total).toBe(dexter.initiativeMod);
+    expect(baseEff.combat.bab.total).toBe(dexter.bab);
+    expect(baseEff.combat.cmb.total).toBe(dexter.cmb);
+    expect(baseEff.combat.cmd.total).toBe(dexter.cmd);
+    expect(baseEff.combat.cmb.terms.map((t) => t.label)).toEqual(
+      expect.arrayContaining(['Base Attack Bonus', 'Strength']),
+    );
+    expect(baseEff.combat.cmd.terms.map((t) => t.label)).toEqual(
+      expect.arrayContaining(['Base', 'Base Attack Bonus', 'Strength', 'Dexterity']),
+    );
 
     // Toggle Shield spell (+4 shield AC) -> Normal AC 15, Flat-Footed 14, Touch stays 11!
     const shielded = computeEffectiveActorStats(dexter, [
@@ -192,6 +205,7 @@ describe('Phase 2 Deterministic PF1e Rules Engine', () => {
     expect(shielded.ac.normal.total).toBe(15);
     expect(shielded.ac.flatFooted.total).toBe(14);
     expect(shielded.ac.touch.total).toBe(11);
+    expect(shielded.combat.cmd.total).toBe(dexter.cmd);
 
     // Add Shaken (-2 saves/attacks/skills)
     const shakenDexter = {
@@ -201,6 +215,7 @@ describe('Phase 2 Deterministic PF1e Rules Engine', () => {
     const shakenEff = computeEffectiveActorStats(shakenDexter);
     expect(shakenEff.saves.will.total).toBe(1); // base 3 - 2
     expect(shakenEff.attackModifier.total).toBe(-2);
+    expect(shakenEff.combat.cmb.total).toBe(dexter.cmb - 2);
   });
 
   it('resolves Dexter Cause Fear DC 16, opposition schools (2 slots), Arcane Bond concentration (DC 21), and Grave Touch escalation', () => {
@@ -547,5 +562,88 @@ describe('Phase 2 Deterministic PF1e Rules Engine', () => {
     );
     expect(panickedRes.appliedName).toBe('panicked');
     expect(panickedRes.escalated).toBe(true);
+  });
+
+  it('derives Sneak Attack toggle, previews weapon + situational modifiers, and does not multiply precision dice on crits', () => {
+    const { primaryActor: base } = loadDexterBundle();
+    const rogue = {
+      ...base,
+      id: 'actor-rogue',
+      name: 'Rose',
+      bab: 1,
+      abilities: { str: 14, dex: 16, con: 12, int: 14, wis: 14, cha: 16 },
+      feats: ['Weapon Finesse', 'Weapon Focus (Short sword)'],
+      classAbilities: [
+        { name: 'Sneak Attack (Unchained) +1d6', description: '', level: 1, source: 'Rogue' },
+      ],
+      attacks: [
+        {
+          id: 'atk-sword',
+          name: 'Short sword',
+          kind: 'melee' as const,
+          attackBonus: '+5',
+          damage: '1d6+2',
+          crit: '19-20/×2',
+          damageType: 'P',
+          modifiers: [
+            {
+              id: 'gear-plus1',
+              label: '+1 Magic',
+              attackBonus: 1,
+              damageBonus: 1,
+              damageDice: '',
+              damageType: '',
+              bonusType: 'enhancement',
+              multipliesOnCrit: true,
+              appliesTo: 'all' as const,
+              enabled: true,
+            },
+          ],
+        },
+      ],
+    };
+
+    const toggles = deriveCombatToggles(rogue);
+    const sneak = toggles.find((t) => t.id === 'toggle:sneak-attack');
+    const flanking = toggles.find((t) => t.id === 'toggle:flanking');
+    const sword = rogue.attacks[0];
+    if (!sneak || !flanking || !sword) throw new Error('Expected derived toggles and weapon');
+    expect(sneak.damageDice).toBe('1d6');
+    expect(sneak.multipliesOnCrit).toBe(false);
+    expect(flanking.attackBonus).toBe(2);
+
+    const active = [
+      { ...sneak, enabled: true },
+      { ...flanking, enabled: true },
+    ];
+    const eff = computeEffectiveActorStats(rogue);
+    const preview = computeEffectiveAttack(rogue, sword, active, eff.attackModifier);
+    // Base +1 BAB +3 Dex (Weapon Finesse) +1 Weapon Focus = +5, +1 Magic, +2 Flanking = +8
+    expect(preview.attackTotal).toBe(8);
+    expect(preview.attackDisplay).toBe('+8');
+    expect(preview.attackBreakdown.terms.map((t) => [t.label, t.value])).toEqual(
+      expect.arrayContaining([
+        ['Base Attack Bonus', 1],
+        ['Dexterity (Weapon Finesse)', 3],
+        ['Weapon Focus (Short sword)', 1],
+      ]),
+    );
+    expect(preview.damageDisplay).toBe('1d6+3 + 1d6 precision');
+
+    // Roll a confirmed critical hit (rng -> 0.99 => nat 20, confirm 20, max dice 6)
+    // Base damage per hit: 6 + 2 + 1 = 9 -> x2 crit = 18; Sneak Attack 1d6 = 6 (NOT multiplied!) -> total 24
+    const target = { ...base, id: 'actor-target', ac: { normal: 15, touch: 12, flatFooted: 13 } };
+    const res = resolveAttack({
+      attacker: rogue,
+      target,
+      attackName: 'Short sword',
+      activeModifiers: active,
+      rng: () => 0.99,
+    });
+    expect(res.hit).toBe(true);
+    expect(res.criticalConfirmed).toBe(true);
+    expect(res.extraDamageRolls).toHaveLength(1);
+    expect(res.extraDamageRolls[0]?.label).toBe('Sneak Attack');
+    expect(res.finalDamage).toBe(24);
   });
 });

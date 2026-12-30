@@ -1,6 +1,7 @@
 import type { Geometry, ModulePackage } from '@aigm/domain';
 import { forgeModule } from '@aigm/rules-pf1e';
 import { useState } from 'react';
+import { btnPrimary, cardSurface, inputSurface, sectionHeader } from './panel-styles.js';
 
 export function FloorPlan({ geometry: g }: { geometry: Geometry }) {
   return (
@@ -65,13 +66,14 @@ export function Forge({ onDraft }: { onDraft: (pkg: ModulePackage) => void }) {
   const [level, setLevel] = useState(3);
   const [partySize, setSize] = useState(4);
   return (
-    <div className="rounded-lg border border-teal-800 bg-teal-950/25 p-4 space-y-3">
-      <h3 className="font-semibold text-teal-200">World &amp; Campaign Forge</h3>
+    <div className={`space-y-3 text-xs ${cardSurface}`}>
+      <h3 className={`${sectionHeader} text-amber-200`}>World &amp; Campaign Forge</h3>
       <div className="grid grid-cols-2 gap-2">
         <select
           aria-label="Forge mode"
           value={mode}
           onChange={(e) => setMode(e.target.value as typeof mode)}
+          className={`${inputSurface} px-2 py-1.5 text-xs`}
         >
           <option value="campaign">Full campaign</option>
           <option value="battlemap">Battlemap only</option>
@@ -80,6 +82,7 @@ export function Forge({ onDraft }: { onDraft: (pkg: ModulePackage) => void }) {
           aria-label="Region"
           value={theme}
           onChange={(e) => setTheme(e.target.value as typeof theme)}
+          className={`${inputSurface} px-2 py-1.5 text-xs`}
         >
           <option value="marsh">Marsh · Sluice House</option>
           <option value="mountain">Mountain · Signal Vault</option>
@@ -89,7 +92,7 @@ export function Forge({ onDraft }: { onDraft: (pkg: ModulePackage) => void }) {
       {mode === 'campaign' && (
         <select
           aria-label="Premise"
-          className="w-full"
+          className={`w-full ${inputSurface} px-2 py-1.5 text-xs`}
           value={premise}
           onChange={(e) => setPremise(e.target.value as typeof premise)}
         >
@@ -98,20 +101,20 @@ export function Forge({ onDraft }: { onDraft: (pkg: ModulePackage) => void }) {
           <option value="mystery">Mystery · The phantom shipment</option>
         </select>
       )}
-      <div className="flex flex-wrap gap-2">
+      <div className="flex flex-wrap gap-2 text-[11px] text-slate-300">
         <label className="grow">
-          Seed{' '}
+          Seed
           <input
-            className="block w-full"
+            className={`mt-1 block w-full ${inputSurface} px-2 py-1 text-xs`}
             value={seed}
             maxLength={60}
             onChange={(e) => setSeed(e.target.value)}
           />
         </label>
         <label>
-          Rooms{' '}
+          Rooms
           <select
-            className="block"
+            className={`mt-1 block ${inputSurface} px-2 py-1 text-xs`}
             value={rooms}
             onChange={(e) => setRooms(Number(e.target.value))}
           >
@@ -123,9 +126,9 @@ export function Forge({ onDraft }: { onDraft: (pkg: ModulePackage) => void }) {
         {mode === 'campaign' && (
           <>
             <label>
-              Level{' '}
+              Level
               <select
-                className="block"
+                className={`mt-1 block ${inputSurface} px-2 py-1 text-xs`}
                 value={level}
                 onChange={(e) => setLevel(Number(e.target.value))}
               >
@@ -135,9 +138,9 @@ export function Forge({ onDraft }: { onDraft: (pkg: ModulePackage) => void }) {
               </select>
             </label>
             <label>
-              Party size{' '}
+              Party size
               <select
-                className="block"
+                className={`mt-1 block ${inputSurface} px-2 py-1 text-xs`}
                 value={partySize}
                 onChange={(e) => setSize(Number(e.target.value))}
               >
@@ -149,11 +152,11 @@ export function Forge({ onDraft }: { onDraft: (pkg: ModulePackage) => void }) {
           </>
         )}
       </div>
-      <div className="flex items-center justify-between gap-3">
-        <p className="text-xs text-slate-400">Reuse settings to reproduce the same draft.</p>
+      <div className="flex items-center justify-between gap-3 pt-1">
+        <p className="text-[11px] text-slate-400">Reuse settings to reproduce the same draft.</p>
         <button
           type="button"
-          className="primary"
+          className={btnPrimary}
           disabled={!seed.trim()}
           onClick={() =>
             onDraft(forgeModule({ seed, theme, premise, rooms, level, partySize, mode }))

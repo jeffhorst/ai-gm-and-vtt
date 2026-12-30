@@ -1,11 +1,14 @@
 import type { ChatMessage, DomainEvent, MessageChannel } from '@aigm/domain';
 import { useEffect, useRef, useState } from 'react';
+import { vttApi } from '../lib/api.js';
 import {
   type VoiceSettings,
   type VoiceTtsController,
+  getAvailableBrowserVoices,
   isSttSupported,
   startBrowserStt,
 } from '../lib/voice.js';
+import { inputSurface } from './panel-styles.js';
 
 interface ChatVoicePanelProps {
   readonly channels: readonly MessageChannel[];
@@ -40,10 +43,40 @@ export function ChatVoicePanel(props: ChatVoicePanelProps) {
   const [sttError, setSttError] = useState<string | null>(null);
   const [showVoiceConfig, setShowVoiceConfig] = useState(false);
   const [ttsState, setTtsState] = useState(() => tts.getState());
+  const [browserVoices, setBrowserVoices] = useState<SpeechSynthesisVoice[]>(() =>
+    getAvailableBrowserVoices(),
+  );
+  const [ttsStatus, setTtsStatus] = useState<{
+    geminiAvailable: boolean;
+    openaiAvailable: boolean;
+  } | null>(null);
   const stopSttRef = useRef<(() => void) | null>(null);
   const scrollEndRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => tts.subscribe(() => setTtsState(tts.getState())), [tts]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void vttApi
+      .getTtsStatus()
+      .then((res) => {
+        if (!cancelled) setTtsStatus(res);
+      })
+      .catch(() => undefined);
+
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      const refresh = () => setBrowserVoices(getAvailableBrowserVoices());
+      refresh();
+      window.speechSynthesis.addEventListener('voiceschanged', refresh);
+      return () => {
+        cancelled = true;
+        window.speechSynthesis.removeEventListener('voiceschanged', refresh);
+      };
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const channelMessages = messages.filter((m) => m.channelId === activeChannelId);
   const rollEvents = recentEvents.filter((e) => e.type === 'rules.roll_recorded').slice(-8);
@@ -157,13 +190,32 @@ export function ChatVoicePanel(props: ChatVoicePanelProps) {
               {voiceSettings.ttsEnabled ? '🔊 TTS On' : '🔇 Muted'}
             </button>
             {ttsState.speaking && (
-              <button
-                type="button"
-                onClick={() => tts.skip()}
-                className="rounded bg-slate-800 px-2 py-1 text-[10px] text-sky-300 hover:bg-slate-700"
-              >
-                ⏭ Skip
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={() => tts.togglePause()}
+                  className="rounded bg-slate-800 px-2 py-1 text-[10px] text-amber-200 hover:bg-slate-700"
+                  title={ttsState.paused ? 'Resume narration' : 'Pause narration'}
+                >
+                  {ttsState.paused ? '▶' : '⏸'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => tts.skip()}
+                  className="rounded bg-slate-800 px-2 py-1 text-[10px] text-sky-300 hover:bg-slate-700"
+                  title="Skip current line"
+                >
+                  ⏭
+                </button>
+                <button
+                  type="button"
+                  onClick={() => tts.stopAll()}
+                  className="rounded bg-slate-800 px-2 py-1 text-[10px] text-rose-300 hover:bg-slate-700"
+                  title="Stop and clear queue"
+                >
+                  ⏹
+                </button>
+              </>
             )}
           </div>
 
@@ -177,80 +229,170 @@ export function ChatVoicePanel(props: ChatVoicePanelProps) {
         </div>
 
         {ttsState.speaking && (
-          <div className="mt-1 truncate text-[10px] text-emerald-300">
-            Speaking ({ttsState.speaking.speaker}): {ttsState.speaking.text}
+          <div className="mt-1 flex items-center justify-between gap-1 text-[10px] text-emerald-300">
+            <span className="truncate">
+              {ttsState.loading
+                ? `Synthesizing (${ttsState.speaking.speaker})…`
+                : ttsState.paused
+                  ? `Paused (${ttsState.speaking.speaker})`
+                  : `Speaking (${ttsState.speaking.speaker}): ${ttsState.speaking.text}`}
+            </span>
+            {ttsState.queue.length > 0 && (
+              <span className="shrink-0 rounded bg-slate-800 px-1 text-[9px] text-slate-300">
+                +{ttsState.queue.length}
+              </span>
+            )}
           </div>
+        )}
+        {ttsState.lastError && (
+          <div className="mt-1 text-[10px] text-amber-300">{ttsState.lastError}</div>
         )}
         {sttError && <div className="mt-1 text-[10px] text-rose-300">{sttError}</div>}
 
         {showVoiceConfig && (
-          <div className="mt-2 grid grid-cols-2 gap-1.5 border-t border-slate-800 pt-2 text-[10px]">
-            <label className="flex flex-col gap-0.5 text-slate-400">
-              STT Mode
-              <select
-                value={voiceSettings.sttMode}
-                onChange={(e) =>
-                  onUpdateVoiceSettings({
-                    ...voiceSettings,
-                    sttMode: e.target.value as VoiceSettings['sttMode'],
+          <div className="mt-2 flex flex-col gap-2 border-t border-slate-800 pt-2 text-[10px]">
+            <div className="grid grid-cols-2 gap-1.5">
+              <label className="flex flex-col gap-0.5 text-slate-400">
+                STT Mode
+                <select
+                  value={voiceSettings.sttMode}
+                  onChange={(e) =>
+                    onUpdateVoiceSettings({
+                      ...voiceSettings,
+                      sttMode: e.target.value as VoiceSettings['sttMode'],
+                    })
+                  }
+                  className="rounded border border-slate-700 bg-slate-950 px-1.5 py-0.5 text-slate-200"
+                >
+                  <option value="push-to-talk">Push-to-Talk</option>
+                  <option value="hands-free">Hands-Free Auto-Send</option>
+                </select>
+              </label>
+
+              <label className="flex flex-col gap-0.5 text-slate-400">
+                TTS Provider
+                <select
+                  value={voiceSettings.ttsProvider}
+                  onChange={(e) =>
+                    onUpdateVoiceSettings({
+                      ...voiceSettings,
+                      ttsProvider: e.target.value as VoiceSettings['ttsProvider'],
+                    })
+                  }
+                  className="rounded border border-slate-700 bg-slate-950 px-1.5 py-0.5 text-slate-200"
+                >
+                  <option value="gemini">
+                    Gemini Neural {ttsStatus?.geminiAvailable ? '✓ Ready' : '(Needs Key)'}
+                  </option>
+                  <option value="openai">
+                    OpenAI Neural {ttsStatus?.openaiAvailable ? '✓ Ready' : '(Needs Key)'}
+                  </option>
+                  <option value="browser">Browser Natural (Free)</option>
+                </select>
+              </label>
+
+              {voiceSettings.ttsProvider === 'browser' && (
+                <label className="col-span-2 flex flex-col gap-0.5 text-slate-400">
+                  Browser Narrator Voice
+                  <select
+                    value={voiceSettings.browserVoiceName}
+                    onChange={(e) =>
+                      onUpdateVoiceSettings({
+                        ...voiceSettings,
+                        browserVoiceName: e.target.value,
+                      })
+                    }
+                    className="rounded border border-slate-700 bg-slate-950 px-1.5 py-0.5 text-slate-200"
+                  >
+                    <option value="">Auto (Best Natural English Voice)</option>
+                    {browserVoices.map((v) => (
+                      <option key={`${v.name}-${v.lang}`} value={v.name}>
+                        {v.name} ({v.lang})
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+
+              <label className="flex items-center gap-1.5 text-slate-300">
+                <span>Speed {voiceSettings.ttsSpeed.toFixed(1)}×</span>
+                <input
+                  type="range"
+                  min={0.7}
+                  max={1.5}
+                  step={0.1}
+                  value={voiceSettings.ttsSpeed}
+                  onChange={(e) =>
+                    onUpdateVoiceSettings({
+                      ...voiceSettings,
+                      ttsSpeed: Number(e.target.value),
+                    })
+                  }
+                  className="w-16"
+                />
+              </label>
+
+              <label className="flex items-center gap-1.5 text-slate-300">
+                <span>Vol {Math.round(voiceSettings.ttsVolume * 100)}%</span>
+                <input
+                  type="range"
+                  min={0}
+                  max={1}
+                  step={0.1}
+                  value={voiceSettings.ttsVolume}
+                  onChange={(e) =>
+                    onUpdateVoiceSettings({
+                      ...voiceSettings,
+                      ttsVolume: Number(e.target.value),
+                    })
+                  }
+                  className="w-16"
+                />
+              </label>
+
+              <label className="col-span-2 flex items-center gap-1.5 text-slate-300">
+                <input
+                  type="checkbox"
+                  checked={voiceSettings.autoSpeakNarration}
+                  onChange={(e) =>
+                    onUpdateVoiceSettings({
+                      ...voiceSettings,
+                      autoSpeakNarration: e.target.checked,
+                    })
+                  }
+                />
+                Auto-speak new posts
+              </label>
+            </div>
+
+            <div className="flex gap-1.5">
+              <button
+                type="button"
+                onClick={() =>
+                  tts.enqueue({
+                    speaker: 'GM Narrator',
+                    text: 'Cold mist coils around the blackened iron gates. Somewhere beyond the ridge, a lantern swings in the dark.',
+                    profileId: 'gm-narrator',
                   })
                 }
-                className="rounded border border-slate-700 bg-slate-950 px-1.5 py-0.5 text-slate-200"
+                className="flex-1 rounded bg-amber-600/30 px-2 py-1 text-[10px] font-semibold text-amber-200 hover:bg-amber-600/45"
               >
-                <option value="push-to-talk">Push-to-Talk</option>
-                <option value="hands-free">Hands-Free Auto-Send</option>
-              </select>
-            </label>
-
-            <label className="flex flex-col gap-0.5 text-slate-400">
-              TTS Provider
-              <select
-                value={voiceSettings.ttsProvider}
-                onChange={(e) =>
-                  onUpdateVoiceSettings({
-                    ...voiceSettings,
-                    ttsProvider: e.target.value as VoiceSettings['ttsProvider'],
+                ▶ Test Narrator
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  tts.enqueue({
+                    speaker: 'Lord Valerius',
+                    text: 'Patience, Dexter. Men like Voss build empires on sand. We shall teach him the weight of stone.',
+                    profileId: 'valerius-whisper',
                   })
                 }
-                className="rounded border border-slate-700 bg-slate-950 px-1.5 py-0.5 text-slate-200"
+                className="flex-1 rounded bg-purple-600/30 px-2 py-1 text-[10px] font-semibold text-purple-200 hover:bg-purple-600/45"
               >
-                <option value="browser">Browser Local (Free)</option>
-                <option value="openai">OpenAI Neural (Phase 4 API)</option>
-                <option value="gemini">Gemini Neural (Phase 4 API)</option>
-              </select>
-            </label>
-
-            <label className="flex items-center gap-1.5 text-slate-300">
-              <input
-                type="checkbox"
-                checked={voiceSettings.autoSpeakNarration}
-                onChange={(e) =>
-                  onUpdateVoiceSettings({
-                    ...voiceSettings,
-                    autoSpeakNarration: e.target.checked,
-                  })
-                }
-              />
-              Auto-speak new posts
-            </label>
-
-            <label className="flex items-center gap-1.5 text-slate-300">
-              <span>Speed {voiceSettings.ttsSpeed.toFixed(1)}×</span>
-              <input
-                type="range"
-                min={0.7}
-                max={1.5}
-                step={0.1}
-                value={voiceSettings.ttsSpeed}
-                onChange={(e) =>
-                  onUpdateVoiceSettings({
-                    ...voiceSettings,
-                    ttsSpeed: Number(e.target.value),
-                  })
-                }
-                className="w-16"
-              />
-            </label>
+                🔮 Test Valerius
+              </button>
+            </div>
           </div>
         )}
       </div>
@@ -359,7 +501,7 @@ export function ChatVoicePanel(props: ChatVoicePanelProps) {
           value={draftText}
           onChange={(e) => onDraftChange(e.target.value)}
           placeholder={`Speak or type to ${activeChannel?.name ?? 'channel'}...`}
-          className="flex-1 rounded border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs text-slate-100 placeholder:text-slate-500"
+          className={`flex-1 ${inputSurface} px-2 py-1.5 text-xs`}
         />
         <button
           type="submit"

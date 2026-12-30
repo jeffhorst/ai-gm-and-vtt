@@ -12,6 +12,8 @@ export function registerCompendiumRoutes(
       category?: string;
       subcategory?: string;
       sourceBook?: string;
+      spellClass?: string;
+      spellLevel?: string;
       crMin?: string;
       crMax?: string;
       limit?: string;
@@ -21,6 +23,8 @@ export function registerCompendiumRoutes(
       category: req.query.category,
       subcategory: req.query.subcategory,
       sourceBook: req.query.sourceBook,
+      spellClass: req.query.spellClass,
+      spellLevel: req.query.spellLevel !== undefined ? Number(req.query.spellLevel) : undefined,
       crMin: req.query.crMin !== undefined ? Number(req.query.crMin) : undefined,
       crMax: req.query.crMax !== undefined ? Number(req.query.crMax) : undefined,
       limit: req.query.limit !== undefined ? Number(req.query.limit) : 20,
@@ -29,14 +33,25 @@ export function registerCompendiumRoutes(
     return {
       mounted: compendium.isMounted(),
       count: results.length,
-      results: results.map((r) => ({
-        slug: r.slug,
-        title: r.title,
-        category: r.category,
-        subcategory: r.subcategory,
-        sourceBook: r.sourceBook,
-        summary: r.summary.slice(0, 240),
-      })),
+      results: results.map((r) => {
+        const schoolMatch =
+          r.spellLevel !== undefined ? /School\s+([a-zA-Z]+)/i.exec(r.summary) : null;
+        return {
+          slug: r.slug,
+          title: r.title,
+          category: r.category,
+          subcategory: r.subcategory,
+          sourceBook: r.sourceBook,
+          summary: r.summary.slice(0, 240),
+          ...(r.spellLevel !== undefined ? { spellLevel: r.spellLevel } : {}),
+          ...(schoolMatch?.[1]
+            ? {
+                school:
+                  schoolMatch[1].charAt(0).toUpperCase() + schoolMatch[1].slice(1).toLowerCase(),
+              }
+            : {}),
+        };
+      }),
     };
   });
 
@@ -64,6 +79,12 @@ export function registerCompendiumRoutes(
     const blueprint = compendium.getParsedMonsterBlueprint(slug);
     if (!blueprint) return reply.code(404).send({ error: `Monster not found: ${slug}` });
     return reply.send({ blueprint });
+  });
+
+  app.get<{ Params: { race: string } }>('/api/compendium/races/:race', async (req, reply) => {
+    const data = compendium.getRaceTraits(req.params.race);
+    if (!data) return reply.code(404).send({ error: `Race not found: ${req.params.race}` });
+    return reply.send(data);
   });
 
   app.get<{ Querystring: { q?: string; limit?: string } }>(

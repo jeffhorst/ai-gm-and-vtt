@@ -30,9 +30,16 @@ import { MoveToken } from './components/MoveToken.js';
 import { NpcDirectoryPanel } from './components/NpcDirectoryPanel.js';
 import { PartyGearPanel } from './components/PartyGearPanel.js';
 import { QuestsPanel } from './components/QuestsPanel.js';
+import { TopBar } from './components/TopBar.js';
 import { type HealthResponse, vttApi } from './lib/api.js';
 import { type LiveSignal, useCampaignStream } from './lib/use-campaign-stream.js';
-import { DEFAULT_VOICE_SETTINGS, type VoiceSettings, VoiceTtsController } from './lib/voice.js';
+import {
+  type VoiceSettings,
+  VoiceTtsController,
+  hasSavedVoiceSettings,
+  loadVoiceSettings,
+  saveVoiceSettings,
+} from './lib/voice.js';
 import { BattlemapCanvas, type VttToolMode } from './vtt/BattlemapCanvas.js';
 
 type LeftTab = 'character' | 'party_gear' | 'quests' | 'npcs' | 'chronicle' | 'compendium';
@@ -92,6 +99,20 @@ export function App() {
   const [perspective, setPerspective] = useState<'gm' | 'player'>('gm');
   const [losPeek, setLosPeek] = useState(false);
   const [diceMode, setDiceMode] = useState<'digital' | 'physical'>('digital');
+  const [leftDockOpen, setLeftDockOpen] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('vtt:dock:left') !== 'closed';
+    } catch {
+      return true;
+    }
+  });
+  const [rightDockOpen, setRightDockOpen] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('vtt:dock:right') !== 'closed';
+    } catch {
+      return true;
+    }
+  });
 
   // Map Tools
   const [tool, setTool] = useState<VttToolMode>('select');
@@ -139,7 +160,36 @@ export function App() {
   // Voice I/O Controller
   const ttsRef = useRef<VoiceTtsController | null>(null);
   if (!ttsRef.current) ttsRef.current = new VoiceTtsController();
-  const [voiceSettings, setVoiceSettings] = useState<VoiceSettings>(DEFAULT_VOICE_SETTINGS);
+  const [voiceSettings, setVoiceSettings] = useState<VoiceSettings>(() => {
+    const initial = loadVoiceSettings();
+    ttsRef.current?.updateSettings(initial);
+    return initial;
+  });
+
+  useEffect(() => {
+    let cancelled = false;
+    void vttApi
+      .getTtsStatus()
+      .then((status) => {
+        if (cancelled || hasSavedVoiceSettings()) return;
+        const preferred = status.geminiAvailable
+          ? 'gemini'
+          : status.openaiAvailable
+            ? 'openai'
+            : 'browser';
+        if (preferred !== 'browser') {
+          setVoiceSettings((prev) => {
+            const next: VoiceSettings = { ...prev, ttsProvider: preferred };
+            ttsRef.current?.updateSettings(next);
+            return next;
+          });
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const primaryPcActor = useMemo(() => {
     if (!state) return null;
@@ -593,10 +643,20 @@ export function App() {
     }
   };
 
-  const handleResolveAttack = async (attackerId: string, targetId: string, attackName: string) => {
+  const handleResolveAttack = async (
+    attackerId: string,
+    targetId: string,
+    attackName: string,
+    activeModifiers?: readonly import('@aigm/domain').AttackModifier[],
+  ) => {
     if (!campaignId) return;
     try {
-      const res = await vttApi.resolveAttack(campaignId, { attackerId, targetId, attackName });
+      const res = await vttApi.resolveAttack(campaignId, {
+        attackerId,
+        targetId,
+        attackName,
+        ...(activeModifiers?.length ? { activeModifiers } : {}),
+      });
       handleDomainEvent(res.event);
       await refreshState(campaignId);
     } catch (err) {
@@ -612,17 +672,6 @@ export function App() {
       await refreshState(campaignId);
     } catch (err) {
       setErrorBanner(err instanceof Error ? err.message : 'Spell cast failed');
-    }
-  };
-
-  const handleUseGraveTouch = async (casterId: string, targetId: string) => {
-    if (!campaignId) return;
-    try {
-      const res = await vttApi.useGraveTouch(campaignId, { casterId, targetId });
-      handleDomainEvent(res.event);
-      await refreshState(campaignId);
-    } catch (err) {
-      setErrorBanner(err instanceof Error ? err.message : 'Grave Touch failed');
     }
   };
 
@@ -769,13 +818,6 @@ export function App() {
     );
   };
 
-  const renderBadge = (count: number) =>
-    count > 0 ? (
-      <span className="ml-1 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-sky-500 px-1 text-[9px] font-bold text-slate-950">
-        {count > 9 ? '9+' : count}
-      </span>
-    ) : null;
-
   if (signIn)
     return (
       <form
@@ -827,187 +869,59 @@ export function App() {
         {toasts.at(-1)?.summary}
       </div>
       {/* TOP BAR */}
-      <header className="app-header flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-800 bg-slate-900/95 px-3 py-1.5 text-xs">
-        <div className="flex items-center gap-2.5">
-          <span className="font-bold tracking-tight text-amber-300">AI GM & 2D VTT</span>
-          <span className="hidden text-slate-500 sm:inline">|</span>
-          <span className="max-w-xs truncate font-medium text-slate-200">
-            {state?.campaign.name ?? 'No Campaign'}
-          </span>
-          <span
-            aria-live="polite"
-            className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
-              wsConnected
-                ? 'bg-emerald-950/80 text-emerald-300 ring-1 ring-emerald-500/40'
-                : 'bg-slate-800 text-slate-400'
-            }`}
-          >
-            {wsConnected ? '● Live' : '○ Offline'}
-          </span>
-          {health?.pf1eDb.mounted && (
-            <span className="hidden rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-400 lg:inline">
-              PF1e Codex: {health.pf1eDb.rulesCount.toLocaleString()} rules
-            </span>
-          )}
-        </div>
-
-        {/* Center View Mode Switcher */}
-        <div className="flex items-center gap-1 rounded-lg bg-slate-950 p-0.5">
-          <button
-            type="button"
-            onClick={() => {
-              setCenterView('map');
-              clearDomainUnread('map');
-            }}
-            className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition ${
-              centerView === 'map'
-                ? 'bg-amber-500 text-slate-950'
-                : 'text-slate-300 hover:text-white'
-            }`}
-          >
-            2D Battlemap{renderBadge(unreadCounts.map)}
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setCenterView('atlas');
-              clearDomainUnread('atlas');
-            }}
-            className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition ${
-              centerView === 'atlas'
-                ? 'bg-amber-500 text-slate-950'
-                : 'text-slate-300 hover:text-white'
-            }`}
-          >
-            Overland Hex Atlas{renderBadge(unreadCounts.atlas)}
-          </button>
-        </div>
-
-        {/* Right Controls: Perspective, Dice Mode, Undo/Redo, Imports */}
-        <div className="flex flex-wrap items-center gap-1.5">
-          {health?.playMode === 'shared' && (
-            <button
-              type="button"
-              onClick={() =>
-                void vttApi
-                  .signOut()
-                  .then(() => window.location.reload())
-                  .catch(() => setErrorBanner('Unable to sign out.'))
-              }
-            >
-              Sign out
-            </button>
-          )}
-          {/* GM vs Player Perspective Toggle */}
-          <div className="flex rounded-md border border-slate-700 bg-slate-950 p-0.5 text-[11px]">
-            <button
-              type="button"
-              disabled={!isGm}
-              onClick={() => void togglePerspective('gm')}
-              className={`rounded px-2 py-0.5 font-medium ${
-                perspective === 'gm'
-                  ? 'bg-amber-500/25 text-amber-200'
-                  : 'text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              GM View
-            </button>
-            <button
-              type="button"
-              onClick={() => void togglePerspective('player')}
-              className={`rounded px-2 py-0.5 font-medium ${
-                perspective === 'player'
-                  ? 'bg-sky-500/25 text-sky-200'
-                  : 'text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              Player ({primaryPcActor ? primaryPcActor.name.split(' ')[0] : 'PC'})
-            </button>
-          </div>
-
-          {perspective === 'gm' && (
-            <button
-              type="button"
-              onClick={() => setLosPeek((v) => !v)}
-              className={`rounded px-2 py-1 text-[11px] ${
-                losPeek
-                  ? 'bg-purple-600/40 text-purple-100 ring-1 ring-purple-400'
-                  : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
-              }`}
-              title="Preview 2D Line-of-Sight vision polygon from Dexter"
-            >
-              LOS Peek
-            </button>
-          )}
-
-          {/* Digital vs Physical Dice Mode Toggle */}
-          <button
-            type="button"
-            onClick={() => setDiceMode((m) => (m === 'digital' ? 'physical' : 'digital'))}
-            className={`rounded px-2 py-1 text-[11px] font-medium ${
-              diceMode === 'physical'
-                ? 'bg-amber-500/25 text-amber-200 ring-1 ring-amber-400/60'
-                : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
-            }`}
-            title="Switch between 1-click Digital Dice and Physical Die-Face entry"
-          >
-            {diceMode === 'physical' ? '🎲 Physical Dice' : '🎲 Digital Dice'}
-          </button>
-
-          {perspective === 'gm' && (
-            <>
-              <button
-                type="button"
-                onClick={() => void handleUndo()}
-                className="rounded bg-slate-800 px-2 py-1 text-[11px] text-slate-300 hover:bg-slate-700"
-                title="Undo last command"
-              >
-                ↶ Undo
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleRedo()}
-                className="rounded bg-slate-800 px-2 py-1 text-[11px] text-slate-300 hover:bg-slate-700"
-                title="Redo"
-              >
-                ↷ Redo
-              </button>
-              <button
-                type="button"
-                onClick={() => setPorModalOpen(true)}
-                className="rounded bg-slate-800 px-2 py-1 text-[11px] text-amber-200 hover:bg-slate-700"
-              >
-                Import .por
-              </button>
-              {isGm && state && (
-                <button
-                  type="button"
-                  onClick={() => setStudioOpen(true)}
-                  className="rounded bg-slate-800 px-2 py-1 text-[11px] text-amber-200 hover:bg-slate-700"
-                >
-                  Modules
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => setMapModalOpen(true)}
-                className="rounded bg-slate-800 px-2 py-1 text-[11px] text-sky-200 hover:bg-slate-700"
-              >
-                Upload Map
-              </button>
-              {!state && (
-                <button
-                  type="button"
-                  onClick={() => void handleSeedDemo()}
-                  className="rounded bg-amber-500 px-2 py-1 text-[11px] font-bold text-slate-950"
-                >
-                  Load Demo
-                </button>
-              )}
-            </>
-          )}
-        </div>
-      </header>
+      <TopBar
+        campaignName={state?.campaign.name ?? 'No Campaign'}
+        wsConnected={wsConnected}
+        centerView={centerView}
+        isSharedMode={health?.playMode === 'shared'}
+        isGm={isGm}
+        perspective={perspective}
+        primaryPcShortName={primaryPcActor ? (primaryPcActor.name.split(' ')[0] ?? 'PC') : 'PC'}
+        diceMode={diceMode}
+        hasState={Boolean(state)}
+        leftDockOpen={leftDockOpen}
+        rightDockOpen={rightDockOpen}
+        onToggleLeftDock={() =>
+          setLeftDockOpen((prev) => {
+            const next = !prev;
+            try {
+              localStorage.setItem('vtt:dock:left', next ? 'open' : 'closed');
+            } catch {
+              // ignore storage errors
+            }
+            return next;
+          })
+        }
+        onToggleRightDock={() =>
+          setRightDockOpen((prev) => {
+            const next = !prev;
+            try {
+              localStorage.setItem('vtt:dock:right', next ? 'open' : 'closed');
+            } catch {
+              // ignore storage errors
+            }
+            return next;
+          })
+        }
+        onSelectCenterView={(view) => {
+          setCenterView(view);
+          clearDomainUnread(view);
+        }}
+        onTogglePerspective={(next) => void togglePerspective(next)}
+        onToggleDiceMode={() => setDiceMode((m) => (m === 'digital' ? 'physical' : 'digital'))}
+        onUndo={() => void handleUndo()}
+        onRedo={() => void handleRedo()}
+        onOpenPorImport={() => setPorModalOpen(true)}
+        onOpenModules={() => setStudioOpen(true)}
+        onOpenMapUpload={() => setMapModalOpen(true)}
+        onSeedDemo={() => void handleSeedDemo()}
+        onSignOut={() =>
+          void vttApi
+            .signOut()
+            .then(() => window.location.reload())
+            .catch(() => setErrorBanner('Unable to sign out.'))
+        }
+      />
 
       {rollReceipt && (
         <div className="flex items-center justify-between gap-2 border-b border-amber-500/40 bg-slate-900 px-3 py-2 text-sm text-amber-100">
@@ -1052,19 +966,21 @@ export function App() {
         {/* LEFT DOCKED PANEL */}
         <aside
           aria-label="Party tools"
-          className="party-tools flex w-80 shrink-0 flex-col border-r border-slate-800 bg-slate-900/75 xl:w-96"
+          className={`party-tools flex w-80 shrink-0 flex-col border-r border-slate-800 bg-slate-900/75 xl:w-96 ${
+            leftDockOpen ? '' : 'xl:hidden'
+          }`}
         >
           <nav className="grid grid-cols-6 border-b border-slate-800 bg-slate-950/70 text-[10px]">
             {(
               [
-                ['character', 'Sheet', unreadCounts.character],
-                ['party_gear', 'Gear', unreadCounts.party_gear],
-                ['quests', 'Quests', unreadCounts.quests],
-                ['npcs', 'NPCs', unreadCounts.npcs],
-                ['chronicle', 'Lore', unreadCounts.chronicle],
-                ['compendium', 'Rules', 0],
+                ['character', 'Sheet'],
+                ['party_gear', 'Gear'],
+                ['quests', 'Quests'],
+                ['npcs', 'NPCs'],
+                ['chronicle', 'Lore'],
+                ['compendium', 'Rules'],
               ] as const
-            ).map(([id, label, count]) => (
+            ).map(([id, label]) => (
               <button
                 key={id}
                 type="button"
@@ -1079,7 +995,6 @@ export function App() {
                 }`}
               >
                 <span>{label}</span>
-                {renderBadge(count)}
               </button>
             ))}
           </nav>
@@ -1095,27 +1010,60 @@ export function App() {
                 diceMode={diceMode}
                 onSelectActor={setSelectedActorId}
                 onSaveBio={(actorId, bio) => dispatchCmd('actor.set_bio', { actorId, bio }, 'bio')}
+                canEditFeatures={(actor) =>
+                  isGm ||
+                  assignedIds.includes(actor.id) ||
+                  Boolean(actor.ownerActorId && assignedIds.includes(actor.ownerActorId))
+                }
+                onSaveFeature={(change) => dispatchCmd('actor.change_feature', change, 'feature')}
+                onSaveAttacks={(actor, attacks) =>
+                  dispatchCmd('actor.upsert', { actor: { ...actor, attacks } }, 'attacks')
+                }
+                onSaveCombatModifiers={(actor, combatModifiers) =>
+                  dispatchCmd(
+                    'actor.upsert',
+                    { actor: { ...actor, combatModifiers } },
+                    'combat-mods',
+                  )
+                }
+                onSaveSheetModifiers={(actor, sheetModifiers) =>
+                  dispatchCmd('actor.upsert', { actor: { ...actor, sheetModifiers } }, 'sheet-mods')
+                }
+                onSaveSkills={(actor, skills) =>
+                  dispatchCmd('actor.upsert', { actor: { ...actor, skills } }, 'skills')
+                }
+                onSaveLanguages={(actor, languages) =>
+                  dispatchCmd('actor.upsert', { actor: { ...actor, languages } }, 'languages')
+                }
+                onSaveSpellbooks={(actor, spellbooks, spellsKnown) =>
+                  dispatchCmd(
+                    'actor.upsert',
+                    { actor: { ...actor, spellbooks, spellsKnown } },
+                    'spellbooks',
+                  )
+                }
+                onSaveSpellsPrepared={(actor, spellsPrepared) =>
+                  dispatchCmd(
+                    'actor.upsert',
+                    { actor: { ...actor, spellsPrepared } },
+                    'prepare-spells',
+                  )
+                }
                 onSetHp={(actorId, field, value) =>
                   dispatchCmd('actor.set_hp', { actorId, field, value }, 'set-hp')
                 }
                 onModifyHp={(actorId, delta, reason) =>
                   void dispatchCmd('actor.modify_hp', { actorId, delta, reason }, 'hp')
                 }
-                onSpendResource={(actorId, resourceId, delta) =>
-                  void dispatchCmd('actor.spend_resource', { actorId, resourceId, delta }, 'res')
-                }
                 onRemoveCondition={(actorId, conditionId) =>
                   void dispatchCmd('actor.remove_condition', { actorId, conditionId }, 'cond')
                 }
                 onRollSkill={(actorId, skillName) => void handleRollSkill(actorId, skillName)}
-                onResolveAttack={(attackerId, targetId, attackName) =>
-                  void handleResolveAttack(attackerId, targetId, attackName)
+                onResolveAttack={(attackerId, targetId, attackName, activeModifiers) =>
+                  void handleResolveAttack(attackerId, targetId, attackName, activeModifiers)
                 }
                 onCastSpell={(casterId, spellName, tId) =>
                   void handleCastSpell(casterId, spellName, tId)
-                }
-                onUseGraveTouch={(casterId, targetId) =>
-                  void handleUseGraveTouch(casterId, targetId)
                 }
                 onRequestPhysicalRoll={(req) => setPendingPhysicalRoll(req)}
               />
@@ -1123,6 +1071,14 @@ export function App() {
 
             {leftTab === 'party_gear' && state && (
               <PartyGearPanel
+                canAcquire={isGm}
+                onAcquire={(item, buy) =>
+                  dispatchCmd(
+                    buy ? 'inventory.purchase_item' : 'inventory.upsert_item',
+                    { item },
+                    buy ? 'buy' : 'add',
+                  )
+                }
                 actors={actorsList}
                 containers={containersList}
                 items={itemsList}
@@ -1264,7 +1220,6 @@ export function App() {
               <ChroniclePanel
                 campaignId={campaignId}
                 chapters={Object.values(state.chapters)}
-                factions={Object.values(state.factions)}
                 journals={Object.values(state.journals)}
                 perspective={perspective}
                 perspectiveActorId={primaryPcActor?.id ?? null}
@@ -1278,18 +1233,10 @@ export function App() {
                     );
                   }
                 }}
-                onAdvanceClock={(clockId, delta) =>
-                  void dispatchCmd('faction.advance_clock', { clockId, delta }, 'clock')
+                onUpsertJournal={(entry) => dispatchCmd('journal.upsert', { entry }, 'journal')}
+                onDeleteJournal={(journalId) =>
+                  dispatchCmd('journal.delete', { journalId }, 'journal-del')
                 }
-                onRestParty={async (hours) => {
-                  try {
-                    const res = await vttApi.restParty(campaignId, { hours });
-                    handleDomainEvent(res.event);
-                    await refreshState(campaignId);
-                  } catch (err) {
-                    setErrorBanner(err instanceof Error ? err.message : 'Party rest failed');
-                  }
-                }}
               />
             )}
 
@@ -1408,6 +1355,20 @@ export function App() {
                     {item.label}
                   </button>
                 ))}
+                {perspective === 'gm' && (
+                  <button
+                    type="button"
+                    onClick={() => setLosPeek((v) => !v)}
+                    className={`rounded px-2 py-0.5 font-medium transition ${
+                      losPeek
+                        ? 'bg-purple-600/40 text-purple-100 ring-1 ring-purple-400'
+                        : 'bg-slate-800/80 text-slate-300 hover:bg-slate-800'
+                    }`}
+                    title="Preview 2D Line-of-Sight vision polygon"
+                  >
+                    LOS Peek
+                  </button>
+                )}
               </div>
 
               {/* Contextual Tool Options */}
@@ -1584,7 +1545,9 @@ export function App() {
         {/* RIGHT DOCKED PANEL: Chat & Voice + Combat Tracker + AI GM */}
         <aside
           aria-label="Table tools"
-          className="table-tools flex w-80 shrink-0 flex-col border-l border-slate-800 bg-slate-900/75 xl:w-96"
+          className={`table-tools flex w-80 shrink-0 flex-col border-l border-slate-800 bg-slate-900/75 xl:w-96 ${
+            rightDockOpen ? '' : 'xl:hidden'
+          }`}
         >
           <nav className="grid grid-cols-3 border-b border-slate-800 bg-slate-950/70 text-[11px]">
             <button
@@ -1599,7 +1562,7 @@ export function App() {
                   : 'border-transparent text-slate-400 hover:text-slate-200'
               }`}
             >
-              Chat{renderBadge(unreadCounts.chronicle)}
+              Chat
             </button>
             <button
               type="button"
@@ -1613,8 +1576,7 @@ export function App() {
                   : 'border-transparent text-slate-400 hover:text-slate-200'
               }`}
             >
-              Combat {activeCombat ? `(R${activeCombat.round})` : ''}
-              {renderBadge(unreadCounts.combat)}
+              Combat
             </button>
             <button
               type="button"
@@ -1647,6 +1609,7 @@ export function App() {
                 onSendMessage={handleSendMessage}
                 onUpdateVoiceSettings={(next) => {
                   setVoiceSettings(next);
+                  saveVoiceSettings(next);
                   ttsRef.current?.updateSettings(next);
                 }}
               />
@@ -1693,6 +1656,16 @@ export function App() {
                 onRemoveCondition={(actorId, conditionId) =>
                   void dispatchCmd('actor.remove_condition', { actorId, conditionId }, 'cond-rm')
                 }
+                onRestParty={async (hours) => {
+                  if (!campaignId) return;
+                  try {
+                    const res = await vttApi.restParty(campaignId, { hours });
+                    handleDomainEvent(res.event);
+                    await refreshState(campaignId);
+                  } catch (err) {
+                    setErrorBanner(err instanceof Error ? err.message : 'Party rest failed');
+                  }
+                }}
               />
             )}
 

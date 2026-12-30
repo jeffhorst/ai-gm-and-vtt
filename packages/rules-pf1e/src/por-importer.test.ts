@@ -41,6 +41,15 @@ describe('Hero Lab .por pure-Node XXE-safe importer', () => {
     });
     expect(bundle.primaryActor.race.toLowerCase()).toBe('human');
     expect(bundle.primaryActor.alignment).toBe(manifest.expectedGoldenStats.alignment);
+    expect(bundle.primaryActor.deity).toBe('Malrec the Undying');
+    expect(bundle.primaryActor.bio).toContain('the March of Alder in Edran');
+    expect(bundle.primaryActor.bio).toContain('Avenor');
+    expect(bundle.primaryActor.traitDescriptions?.['Inured to Death']).toContain(
+      'followers of Malrec, keepers of family crypts in the March of Alder',
+    );
+    expect(bundle.items.map((item) => item.name)).toContain(
+      'Unholy symbol, platinum (Malrec the Undying)',
+    );
     expect(bundle.primaryActor.hpMax).toBe(manifest.expectedGoldenStats.hpMax);
     expect(bundle.primaryActor.hpCurrent).toBe(manifest.expectedGoldenStats.hpMax);
     expect(bundle.primaryActor.ac).toEqual(manifest.expectedGoldenStats.ac);
@@ -50,6 +59,17 @@ describe('Hero Lab .por pure-Node XXE-safe importer', () => {
     expect(bundle.primaryActor.abilities).toEqual(manifest.expectedGoldenStats.abilities);
     expect(bundle.primaryActor.oppositionSchools).toEqual(
       expect.arrayContaining(manifest.expectedGoldenStats.oppositionSchools),
+    );
+    expect(bundle.primaryActor.feats).toContain('Wizard Weapon Proficiencies');
+    expect(bundle.primaryActor.featDescriptions?.['Spell Focus (Necromancy)']).toContain(
+      'Difficulty Class',
+    );
+    expect(bundle.primaryActor.featLevels?.['Spell Focus (Necromancy)']).toBe(1);
+    expect(bundle.primaryActor.featLevels?.['Wizard Weapon Proficiencies']).toBe(1);
+    expect(bundle.primaryActor.traitDescriptions?.Deathspeaker).toContain('Diplomacy');
+    expect(bundle.primaryActor.traitLevels?.Deathspeaker).toBe(1);
+    expect(bundle.primaryActor.classAbilities?.some((a) => a.name.startsWith('Grave Touch'))).toBe(
+      true,
     );
     expect(bundle.primaryActor.currency).toEqual({ pp: 15, gp: 1, sp: 0, cp: 0 });
 

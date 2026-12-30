@@ -1,7 +1,7 @@
 import type { NpcAttitude, NpcDossier, Token } from '@aigm/domain';
 import { useMemo, useState } from 'react';
 import { DEFAULT_VOICE_PROFILES } from '../lib/voice.js';
-import { attentionClasses } from './panel-styles.js';
+import { attentionClasses, inputSurface } from './panel-styles.js';
 
 interface NpcDirectoryPanelProps {
   readonly npcs: readonly NpcDossier[];
@@ -75,7 +75,7 @@ export function NpcDirectoryPanel(props: NpcDirectoryPanelProps) {
         value={query}
         onChange={(e) => setQuery(e.target.value)}
         placeholder="Search NPCs, factions, patrons..."
-        className="rounded border border-slate-700 bg-slate-950 px-2 py-1 text-xs text-slate-100 placeholder:text-slate-500"
+        className={`${inputSurface} px-2 py-1.5 text-xs`}
       />
 
       <div className="flex flex-wrap gap-1">

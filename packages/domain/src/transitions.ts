@@ -2,6 +2,7 @@ import { z } from 'zod';
 import {
   ActiveConditionSchema,
   ActorSchema,
+  type AttackEntry,
   ChapterSummarySchema,
   CombatantSchema,
   ContainerSchema,
@@ -17,6 +18,7 @@ import {
   TokenSchema,
 } from './entities.js';
 import type { CommandEnvelope, DomainEvent } from './events.js';
+import { FeatureChangeSchema, changeFeature } from './features.js';
 import {
   EntityIdSchema,
   type UiAttention,
@@ -99,6 +101,7 @@ export const CommandPayloadSchemas = {
     reason: z.string().default(''),
   }),
   'actor.set_bio': z.object({ actorId: EntityIdSchema, bio: z.string() }),
+  'actor.change_feature': FeatureChangeSchema,
   'actor.spend_resource': z.object({
     actorId: EntityIdSchema,
     resourceId: EntityIdSchema,
@@ -134,6 +137,7 @@ export const CommandPayloadSchemas = {
   'inventory.upsert_item': z.object({
     item: InventoryItemSchema,
   }),
+  'inventory.purchase_item': z.object({ item: InventoryItemSchema }),
   'inventory.equip_item': z.object({
     itemId: EntityIdSchema,
     equippedSlot: z.string().min(1),
@@ -205,6 +209,9 @@ export const CommandPayloadSchemas = {
   'journal.upsert': z.object({
     entry: JournalEntrySchema,
   }),
+  'journal.delete': z.object({
+    journalId: EntityIdSchema,
+  }),
   'channel.create': z.object({
     channel: MessageChannelSchema,
   }),
@@ -226,6 +233,7 @@ export const CommandPayloadSchemas = {
     conditions: z.array(ActiveConditionSchema),
   }),
   'rules.record_roll': z.object({
+    attackId: EntityIdSchema.optional(),
     label: z.string().min(1),
     actorId: EntityIdSchema.nullable().default(null),
     mode: z.enum(['digital', 'physical']).default('digital'),
@@ -251,6 +259,20 @@ export const CommandPayloadSchemas = {
 
 export type SupportedCommandType = keyof typeof CommandPayloadSchemas;
 
+export function ammunitionForAttack(state: CampaignState, actorId: string, attack: AttackEntry) {
+  const ammo = attack.ammunition;
+  if (!ammo) return null;
+  const stacks = Object.values(state.items).filter(
+    (item) =>
+      item.ownerActorId === actorId &&
+      item.quantity > 0 &&
+      item.name.trim().toLowerCase() === ammo.name.toLowerCase(),
+  );
+  const stack = stacks.find((item) => item.containerId === ammo.preferredContainerId) ?? stacks[0];
+  if (!stack) throw new Error(`Out of ammunition for ${attack.name}. Need ${ammo.name}.`);
+  return stack;
+}
+
 export interface TransitionResult {
   readonly nextState: CampaignState;
   readonly event: DomainEvent;
@@ -262,6 +284,7 @@ const PLAYER_ALLOWED_COMMANDS = new Set<string>([
   'token.move',
   'actor.spend_resource',
   'actor.set_bio',
+  'actor.change_feature',
   'actor.consume_spell_slot',
   'inventory.equip_item',
   'inventory.unequip_item',
@@ -300,6 +323,7 @@ export function assertCommandAuthorized(state: CampaignState, command: CommandEn
   if (
     [
       'actor.set_bio',
+      'actor.change_feature',
       'actor.set_hp',
       'actor.modify_hp',
       'actor.spend_resource',
@@ -716,6 +740,21 @@ export function applyCommandToState(params: {
       break;
     }
 
+    case 'actor.change_feature': {
+      const change = FeatureChangeSchema.parse(command.payload);
+      const actor = nextState.actors[change.actorId];
+      if (!actor) throw new Error(`Actor not found: ${change.actorId}`);
+      changeFeature(actor, change);
+      visibility = actor.visibility;
+      uiAttention = {
+        domains: ['character'],
+        entityId: actor.id,
+        summary: `${actor.name} updated ${change.entry?.name ?? change.original}.`,
+        severity: 'info',
+      };
+      break;
+    }
+
     case 'actor.set_bio': {
       const { actorId, bio } = CommandPayloadSchemas['actor.set_bio'].parse(command.payload);
       const actor = nextState.actors[actorId];
@@ -870,6 +909,44 @@ export function applyCommandToState(params: {
       break;
     }
 
+    case 'inventory.purchase_item': {
+      const { item } = CommandPayloadSchemas['inventory.purchase_item'].parse(command.payload);
+      if (nextState.items[item.id] || item.containerId !== null || item.equippedSlot !== null)
+        throw new Error('Purchase must be a new, loose item.');
+      const purse =
+        item.ownerActorId === null
+          ? nextState.partyTreasury
+          : nextState.actors[item.ownerActorId]?.currency;
+      if (!purse) throw new Error('Buyer not found.');
+      const unit = Math.round(item.valueGp * 100);
+      let due = unit * item.quantity;
+      if (!Number.isSafeInteger(due) || due <= 0 || unit / 100 !== item.valueGp)
+        throw new Error('Enter a positive price in whole copper pieces.');
+      // Spend smaller denominations first, breaking a larger coin only when necessary.
+      for (const [coin, value] of [
+        ['cp', 1],
+        ['sp', 10],
+        ['gp', 100],
+        ['pp', 1000],
+      ] as const) {
+        const take = Math.min(purse[coin], Math.ceil(due / value));
+        purse[coin] -= take;
+        due -= take * value;
+        if (due <= 0) break;
+      }
+      if (due > 0) throw new Error('Insufficient funds.');
+      purse.gp += Math.floor(-due / 100);
+      purse.sp += Math.floor(-due / 10) % 10;
+      purse.cp += -due % 10;
+      nextState.items[item.id] = item;
+      uiAttention = {
+        domains: ['party_gear', 'character'],
+        entityId: item.id,
+        summary: `Bought ${item.quantity} × ${item.name} for ${(unit * item.quantity) / 100} gp.`,
+        severity: 'info',
+      };
+      break;
+    }
     case 'inventory.upsert_item': {
       const { item } = CommandPayloadSchemas['inventory.upsert_item'].parse(command.payload);
       nextState.items[item.id] = item;
@@ -888,6 +965,16 @@ export function applyCommandToState(params: {
       );
       const item = nextState.items[itemId];
       if (!item) throw new Error(`Item not found: ${itemId}`);
+      if (
+        equippedSlot !== 'worn' &&
+        Object.values(nextState.items).some(
+          (other) =>
+            other.ownerActorId === item.ownerActorId &&
+            other.id !== item.id &&
+            other.equippedSlot === equippedSlot,
+        )
+      )
+        throw new Error('Unequip the item in that slot first.');
       item.equippedSlot = equippedSlot;
       item.containerId = null;
       uiAttention = {
@@ -1281,6 +1368,22 @@ export function applyCommandToState(params: {
       break;
     }
 
+    case 'journal.delete': {
+      const { journalId } = CommandPayloadSchemas['journal.delete'].parse(command.payload);
+      const existing = nextState.journals[journalId];
+      if (existing) {
+        delete nextState.journals[journalId];
+        visibility = existing.revealed ? existing.visibility : 'gm_only';
+        uiAttention = {
+          domains: ['chronicle'],
+          entityId: journalId,
+          summary: `Lore "${existing.title}" deleted.`,
+          severity: 'info',
+        };
+      }
+      break;
+    }
+
     case 'channel.create': {
       const { channel } = CommandPayloadSchemas['channel.create'].parse(command.payload);
       nextState.channels[channel.id] = channel;
@@ -1367,12 +1470,21 @@ export function applyCommandToState(params: {
 
     case 'rules.record_roll': {
       const rollData = CommandPayloadSchemas['rules.record_roll'].parse(command.payload);
+      if (rollData.attackId) {
+        const actor = rollData.actorId ? nextState.actors[rollData.actorId] : undefined;
+        const attack = actor?.attacks.find((entry) => entry.id === rollData.attackId);
+        if (!actor || !attack) throw new Error('Attack no longer available.');
+        const stack = ammunitionForAttack(nextState, actor.id, attack);
+        if (stack && --stack.quantity === 0) delete nextState.items[stack.id];
+      }
       visibility = intersectScope(
         rollData.visibility,
         rollData.actorId ? (nextState.actors[rollData.actorId]?.visibility ?? 'gm_only') : 'party',
       );
       uiAttention = {
-        domains: ['combat', 'chronicle'],
+        domains: rollData.attackId
+          ? ['combat', 'chronicle', 'party_gear']
+          : ['combat', 'chronicle'],
         entityId: rollData.actorId ?? undefined,
         summary: rollData.summary,
         severity: 'info',

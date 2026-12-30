@@ -1,7 +1,12 @@
-import type { ActiveCondition, Actor, InventoryItem } from '@aigm/domain';
+import type { ActiveCondition, Actor, AttackModifier, InventoryItem } from '@aigm/domain';
 import { applyConditionWithEscalation } from './conditions.js';
 import { type AuditableRollResult, type RngFn, rollExpression } from './dice.js';
-import { type ActiveBuffInput, computeEffectiveActorStats } from './sheet-engine.js';
+import {
+  type ActiveBuffInput,
+  computeEffectiveActorStats,
+  modifierAppliesToAttack,
+  normalizeBonusType,
+} from './sheet-engine.js';
 import { untrainedSkill } from './skill-catalog.js';
 import { stackTypedTerms } from './stacking.js';
 import type { ModifierTerm, TypedModifierInput } from './types.js';
@@ -154,6 +159,14 @@ export interface AttackResolution {
   readonly rawDamage: number;
   readonly finalDamage: number;
   readonly damageRoll: AuditableRollResult | null;
+  readonly extraDamageRolls: readonly ExtraDamageRoll[];
+}
+
+export interface ExtraDamageRoll {
+  readonly label: string;
+  readonly damageType: string;
+  readonly multipliesOnCrit: boolean;
+  readonly roll: AuditableRollResult;
 }
 
 function parseCritRange(critStr: string): { minThreat: number; multiplier: number } {
@@ -175,6 +188,7 @@ export function resolveAttack(params: {
   attackerBuffs?: readonly ActiveBuffInput[];
   targetBuffs?: readonly ActiveBuffInput[];
   extraAttackModifiers?: readonly TypedModifierInput[];
+  activeModifiers?: readonly AttackModifier[];
   rng?: RngFn;
 }): AttackResolution {
   const {
@@ -186,6 +200,7 @@ export function resolveAttack(params: {
     attackerBuffs = [],
     targetBuffs = [],
     extraAttackModifiers = [],
+    activeModifiers = [],
     rng = Math.random,
   } = params;
 
@@ -197,6 +212,7 @@ export function resolveAttack(params: {
       `Unknown attack. Choose one of: ${[...attacker.attacks.map((a) => a.name), 'Generic attack'].join(', ')}`,
     );
   }
+  const attackKind = entry?.kind ?? 'melee';
   const baseBonus = entry
     ? Number.parseInt(entry.attackBonus.split('/')[0] ?? '0', 10) || 0
     : attacker.bab;
@@ -207,6 +223,10 @@ export function resolveAttack(params: {
   const tgtEff = computeEffectiveActorStats(target, targetBuffs);
   const targetAc = tgtEff.ac[acKind].total;
 
+  const applicableMods = [...(entry?.modifiers ?? []), ...activeModifiers].filter((m) =>
+    modifierAppliesToAttack(m, attackKind),
+  );
+
   const stackedAtk = stackTypedTerms([
     {
       label: entry?.name ?? attackName,
@@ -215,6 +235,15 @@ export function resolveAttack(params: {
       sourceId: 'atk:base',
       sourceLabel: 'Weapon/BAB',
     },
+    ...applicableMods
+      .filter((m) => m.attackBonus !== 0)
+      .map((m) => ({
+        label: m.label,
+        value: m.attackBonus,
+        bonusType: normalizeBonusType(m.bonusType),
+        sourceId: `atkmod:${m.id}`,
+        sourceLabel: m.label,
+      })),
     ...atkEff.attackModifier.terms
       .filter((t) => t.applied)
       .map((t) => ({
@@ -226,6 +255,18 @@ export function resolveAttack(params: {
       })),
     ...extraAttackModifiers,
   ]);
+
+  const flatDamageBonus = stackTypedTerms(
+    applicableMods
+      .filter((m) => m.damageBonus !== 0)
+      .map((m) => ({
+        label: m.label,
+        value: m.damageBonus,
+        bonusType: normalizeBonusType(m.bonusType),
+        sourceId: `dmgmod:${m.id}`,
+        sourceLabel: m.label,
+      })),
+  ).total;
 
   const attackRoll = rollExpression('1d20', rng, stackedAtk.total);
   const natRoll = attackRoll.dice[0]?.face ?? 1;
@@ -245,15 +286,34 @@ export function resolveAttack(params: {
   }
 
   let damageRoll: AuditableRollResult | null = null;
+  const extraDamageRolls: ExtraDamageRoll[] = [];
   let rawDamage = 0;
   let finalDamage = 0;
 
   if (hit) {
-    damageRoll = rollExpression(damageExpr, rng);
+    damageRoll = rollExpression(damageExpr, rng, flatDamageBonus);
     rawDamage = Math.max(1, damageRoll.total);
     if (criticalConfirmed) {
       for (let i = 1; i < multiplier; i += 1) {
-        rawDamage += Math.max(1, rollExpression(damageExpr, rng).total);
+        rawDamage += Math.max(1, rollExpression(damageExpr, rng, flatDamageBonus).total);
+      }
+    }
+    for (const mod of applicableMods) {
+      const dice = mod.damageDice.trim();
+      if (!dice) continue;
+      const roll = rollExpression(dice, rng);
+      extraDamageRolls.push({
+        label: mod.label,
+        damageType: mod.damageType.trim(),
+        multipliesOnCrit: mod.multipliesOnCrit,
+        roll,
+      });
+      rawDamage += Math.max(0, roll.total);
+      // PF1e: Precision (e.g. Sneak Attack) and elemental dice do NOT multiply on crits.
+      if (criticalConfirmed && mod.multipliesOnCrit) {
+        for (let i = 1; i < multiplier; i += 1) {
+          rawDamage += Math.max(0, rollExpression(dice, rng).total);
+        }
       }
     }
     finalDamage = Math.max(0, rawDamage - damageReduction);
@@ -270,6 +330,7 @@ export function resolveAttack(params: {
     rawDamage,
     finalDamage,
     damageRoll,
+    extraDamageRolls,
   };
 }
 

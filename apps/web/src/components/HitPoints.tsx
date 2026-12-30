@@ -1,25 +1,28 @@
 import type { Actor } from '@aigm/domain';
 import { maxHpBreakdown } from '@aigm/rules-pf1e';
 import { type ReactNode, useState } from 'react';
+import { cardSurface, sectionHeader } from './panel-styles.js';
 
 export interface HpControls {
   onModifyHp: (actorId: string, delta: number, reason: string) => void;
   onSetHp: (actorId: string, field: 'hpCurrent' | 'hpTemp', value: number) => Promise<boolean>;
 }
 
-function HpInput({
+function HpField({
   actor,
   field,
   onSetHp,
+  onError,
 }: Pick<HpControls, 'onSetHp'> & {
   actor: Actor;
   field: 'hpCurrent' | 'hpTemp';
+  onError: (msg: string) => void;
 }) {
   const [draft, setDraft] = useState<string | null>(null);
-  const [error, setError] = useState('');
   const value = actor[field] ?? 0;
   const current = field === 'hpCurrent';
   const label = current ? 'Current HP' : 'Temp HP';
+
   async function commit() {
     if (draft === null) return;
     const n = Number(draft);
@@ -28,7 +31,7 @@ function HpInput({
       !Number.isSafeInteger(n) ||
       (current ? n > actor.hpMax : n < 0)
     ) {
-      setError(
+      onError(
         current
           ? `Enter a whole number up to ${actor.hpMax}.`
           : 'Enter zero or a positive whole number.',
@@ -39,77 +42,106 @@ function HpInput({
     if (n !== value) await onSetHp(actor.id, field, n);
     setDraft((text) => (text === draft ? null : text));
   }
+
   return (
-    <label className="flex min-w-0 flex-col items-center gap-1 text-[10px] text-slate-400">
-      {label}
-      <input
-        type="text"
-        inputMode={current ? 'text' : 'numeric'}
-        aria-label={label}
-        value={draft ?? String(value)}
-        className={`h-8 w-full min-w-0 rounded border border-slate-700 bg-slate-950 px-1 text-center font-mono text-sm font-bold focus:border-amber-400 focus:outline-none ${current ? (value <= 0 ? 'text-rose-300' : 'text-emerald-300') : 'text-sky-300'}`}
-        onFocus={(e) => {
-          e.target.select();
-          setError('');
-        }}
-        onChange={(e) => {
-          setDraft(e.target.value);
-          setError('');
-        }}
-        onBlur={() => void commit()}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter') {
-            e.preventDefault();
-            e.currentTarget.blur();
-          }
-          if (e.key === 'Escape') {
-            e.preventDefault();
-            setDraft(null);
-            setError('');
-          }
-        }}
-      />
-      {error && (
-        <span role="alert" className="text-rose-300">
-          {error}
-        </span>
-      )}
-    </label>
+    <input
+      id={`${actor.id}-${field}`}
+      type="text"
+      inputMode={current ? 'text' : 'numeric'}
+      aria-label={label}
+      value={draft ?? String(value)}
+      className={`h-8 w-full min-w-0 rounded border border-slate-700 bg-slate-950 px-1 text-center font-mono text-sm font-bold focus:border-amber-400 focus:outline-none ${
+        current ? (value <= 0 ? 'text-rose-300' : 'text-emerald-300') : 'text-sky-300'
+      }`}
+      onFocus={(e) => {
+        e.target.select();
+        onError('');
+      }}
+      onChange={(e) => {
+        setDraft(e.target.value);
+        onError('');
+      }}
+      onBlur={() => void commit()}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          e.currentTarget.blur();
+        }
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          setDraft(null);
+          onError('');
+        }
+      }}
+    />
   );
 }
 
 export function HitPoints({
   actor,
+  effectiveHpMax,
   onModifyHp,
   onSetHp,
   expanded,
   onToggle,
+  headerAction,
+  modifierDrawer,
   children,
-}: HpControls & { actor: Actor; expanded: boolean; onToggle: () => void; children: ReactNode }) {
+}: HpControls & {
+  actor: Actor;
+  effectiveHpMax?: number;
+  expanded: boolean;
+  onToggle: () => void;
+  headerAction?: ReactNode;
+  modifierDrawer?: ReactNode;
+  children: ReactNode;
+}) {
+  const [error, setError] = useState('');
+  const maxHpDisplay = effectiveHpMax ?? actor.hpMax;
+
   return (
-    <section
-      aria-label="Hit Points"
-      className="flex flex-col gap-1.5 rounded-lg border border-slate-800 bg-slate-900/60 p-2"
-    >
-      <h3 className="text-xs font-semibold text-slate-200">Hit Points</h3>
-      <div className="grid grid-cols-[2rem_1.15fr_2rem_1fr_1fr] items-start gap-1.5">
+    <section aria-label="Hit Points" className={`flex flex-col gap-1.5 ${cardSurface}`}>
+      <div className={`flex items-center justify-between gap-2 ${sectionHeader}`}>
+        <h3>Hit Points</h3>
+        {headerAction}
+      </div>
+      {modifierDrawer}
+      <div className="grid grid-cols-[2rem_1.15fr_2rem_1fr_1fr] items-stretch gap-x-1.5 gap-y-1">
+        {/* Row 1: Aligned single-line labels */}
+        <span aria-hidden="true" />
+        <label
+          htmlFor={`${actor.id}-hpCurrent`}
+          className="whitespace-nowrap text-center text-[10px] text-slate-400"
+        >
+          Current HP
+        </label>
+        <span aria-hidden="true" />
+        <span className="whitespace-nowrap text-center text-[10px] text-slate-400">Max HP</span>
+        <label
+          htmlFor={`${actor.id}-hpTemp`}
+          className="whitespace-nowrap text-center text-[10px] text-slate-400"
+        >
+          Temp HP
+        </label>
+
+        {/* Row 2: Identical h-8 boxes aligned across the grid row */}
         <button
           type="button"
           aria-label="Decrease HP"
           title="Apply 1 damage"
           onClick={() => onModifyHp(actor.id, -1, 'Damage')}
-          className="mt-[19px] size-8 rounded bg-rose-900/50 text-lg font-semibold text-rose-200 hover:bg-rose-800"
+          className="flex h-8 w-full items-center justify-center rounded border border-rose-800/60 bg-rose-900/50 text-base font-semibold leading-none text-rose-200 transition hover:bg-rose-800"
         >
           −
         </button>
-        <HpInput actor={actor} field="hpCurrent" onSetHp={onSetHp} />
+        <HpField actor={actor} field="hpCurrent" onSetHp={onSetHp} onError={setError} />
         <button
           type="button"
           aria-label="Increase HP"
           title="Heal 1 HP"
-          disabled={actor.hpCurrent >= actor.hpMax}
+          disabled={actor.hpCurrent >= maxHpDisplay}
           onClick={() => onModifyHp(actor.id, 1, 'Heal')}
-          className="mt-[19px] size-8 rounded bg-emerald-900/60 text-lg font-semibold text-emerald-200 hover:bg-emerald-800 disabled:opacity-50"
+          className="flex h-8 w-full items-center justify-center rounded border border-emerald-800/60 bg-emerald-900/60 text-base font-semibold leading-none text-emerald-200 transition hover:bg-emerald-800 disabled:opacity-50"
         >
           +
         </button>
@@ -118,17 +150,21 @@ export function HitPoints({
           aria-expanded={expanded}
           onClick={onToggle}
           title="Show or hide maximum HP breakdown"
-          className="text-center text-[10px] text-slate-400"
+          className={`flex h-8 w-full items-center justify-center rounded border font-mono text-sm font-bold text-slate-100 transition ${
+            expanded
+              ? 'border-amber-400 bg-amber-950/30'
+              : 'border-slate-800 bg-slate-950/60 hover:border-slate-600'
+          }`}
         >
-          Max HP
-          <span
-            className={`mt-1 block h-8 rounded border font-mono text-sm font-bold leading-[30px] text-slate-100 transition ${expanded ? 'border-amber-400 bg-amber-950/30' : 'border-slate-800 hover:border-slate-600'}`}
-          >
-            {actor.hpMax}
-          </span>
+          {maxHpDisplay}
         </button>
-        <HpInput actor={actor} field="hpTemp" onSetHp={onSetHp} />
+        <HpField actor={actor} field="hpTemp" onSetHp={onSetHp} onError={setError} />
       </div>
+      {error && (
+        <span role="alert" className="text-[10px] text-rose-300">
+          {error}
+        </span>
+      )}
       {expanded && children}
     </section>
   );

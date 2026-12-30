@@ -432,6 +432,7 @@ export function registerRulesRoutes(params: {
             payload: {
               label: parsed.data.request.label,
               actorId: parsed.data.request.actorId,
+              attackId: request.attackId,
               mode: 'physical',
               expression: roll.expression,
               total: roll.total,

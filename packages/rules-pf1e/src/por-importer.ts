@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { crc32, inflateRawSync } from 'node:zlib';
 import type {
+  AbilityFeature,
   AbilityScores,
   Actor,
   AttackEntry,
@@ -370,34 +371,158 @@ function parseCharacterNode(params: {
   }
 
   // Feats, Traits, Languages
-  const feats = findChildren(findChild(charNode, 'feats'), 'feat')
-    .filter((f) => f.attrs.profgroup !== 'yes')
-    .map((f) => f.attrs.name ?? '')
-    .filter(Boolean);
+  const actorLevel = Math.max(1, parseSignedInt(classesNode?.attrs.level, 1));
+  const featNodes = findChildren(findChild(charNode, 'feats'), 'feat');
+  const feats = featNodes.map((f) => f.attrs.name ?? '').filter(Boolean);
+  const featDescriptions: Record<string, string> = {};
+  const featLevels: Record<string, number> = {};
+  let generalFeatSlot = 0;
+  for (const f of featNodes) {
+    const name = f.attrs.name ?? '';
+    if (!name) continue;
+    const desc = findChild(f, 'description')?.text.trim() ?? '';
+    if (desc) featDescriptions[name] = desc;
+    const explicitLevel = parseSignedInt(f.attrs.level, 0);
+    if (explicitLevel > 0) {
+      featLevels[name] = explicitLevel;
+    } else if (f.attrs.profgroup === 'yes' || f.attrs.useradded === 'no') {
+      featLevels[name] = 1;
+    } else {
+      featLevels[name] = Math.min(actorLevel, 1 + generalFeatSlot * 2);
+      generalFeatSlot += 1;
+    }
+  }
 
-  const traits = findChildren(findChild(charNode, 'traits'), 'trait')
-    .map((t) => t.attrs.name ?? '')
-    .filter(Boolean);
+  const traitNodes = findChildren(findChild(charNode, 'traits'), 'trait');
+  const traits = traitNodes.map((t) => t.attrs.name ?? '').filter(Boolean);
+  const traitDescriptions: Record<string, string> = {};
+  const traitLevels: Record<string, number> = {};
+  for (const t of traitNodes) {
+    const name = t.attrs.name ?? '';
+    if (!name) continue;
+    const desc = findChild(t, 'description')?.text.trim() ?? '';
+    if (desc) traitDescriptions[name] = desc;
+    const explicitLevel = parseSignedInt(t.attrs.level, 0);
+    traitLevels[name] = explicitLevel > 0 ? explicitLevel : 1;
+  }
 
   const languages = findChildren(findChild(charNode, 'languages'), 'language')
     .map((l) => l.attrs.name ?? '')
     .filter(Boolean);
 
-  // Special abilities & Opposition schools
+  // Class, Racial, and Special abilities & Opposition schools
   const specialAbilities: string[] = [];
+  const classAbilities: AbilityFeature[] = [];
+  const racialAbilities: AbilityFeature[] = [];
   const oppositionSchools: string[] = [];
-  const otherSpecials = [
-    ...findChildren(findChild(charNode, 'spelllike'), 'special'),
-    ...findChildren(findChild(charNode, 'otherspecials'), 'special'),
-  ];
-  for (const sp of otherSpecials) {
-    const spName = sp.attrs.name ?? '';
-    if (spName) specialAbilities.push(spName);
-    const desc = findChild(sp, 'description')?.text ?? '';
-    const oppMatch = desc.match(/spend 2 slots to cast spells from the ([A-Za-z]+) school/i);
-    if (oppMatch?.[1] && !oppositionSchools.includes(oppMatch[1])) {
-      oppositionSchools.push(oppMatch[1]);
+  const raceNameLower = (raceNode?.attrs.name ?? '').trim().toLowerCase();
+
+  function inferClassAbilityLevel(name: string, source: string, maxLevel: number): number {
+    const n = name.toLowerCase();
+    const s = source.toLowerCase();
+    if (n.startsWith('improved evasion')) return Math.min(maxLevel, 10);
+    if (n.startsWith('evasion') && (s.includes('rogue') || s.includes('monk')))
+      return Math.min(maxLevel, 2);
+    if (n.startsWith('evasion') && s.includes('ranger')) return Math.min(maxLevel, 9);
+    if (n.startsWith('improved uncanny dodge'))
+      return Math.min(maxLevel, s.includes('barbarian') ? 5 : 8);
+    if (n.startsWith('uncanny dodge')) return Math.min(maxLevel, s.includes('rogue') ? 4 : 2);
+    if (n.startsWith('danger sense') || n.startsWith('trap sense')) return Math.min(maxLevel, 3);
+    if (n.startsWith('bravery')) return Math.min(maxLevel, 2);
+    if (n.startsWith('rogue talent')) return Math.min(maxLevel, 2);
+    return 1;
+  }
+
+  const seenSpecials = new Set<string>();
+  const specialSections = [
+    ['senses', findChildren(findChild(charNode, 'senses'), 'special')],
+    ['attack', findChildren(findChild(charNode, 'attack'), 'special')],
+    ['defensive', findChildren(findChild(charNode, 'defensive'), 'special')],
+    ['spelllike', findChildren(findChild(charNode, 'spelllike'), 'special')],
+    ['otherspecials', findChildren(findChild(charNode, 'otherspecials'), 'special')],
+  ] as const;
+
+  for (const [section, nodes] of specialSections) {
+    for (const sp of nodes) {
+      const spName = sp.attrs.name?.trim() ?? '';
+      if (!spName) continue;
+      const desc = findChild(sp, 'description')?.text.trim() ?? '';
+      if (section === 'spelllike' || section === 'otherspecials') {
+        specialAbilities.push(spName);
+        const oppMatch = desc.match(/spend 2 slots to cast spells from the ([A-Za-z]+) school/i);
+        if (oppMatch?.[1] && !oppositionSchools.includes(oppMatch[1])) {
+          oppositionSchools.push(oppMatch[1]);
+        }
+      }
+      if (seenSpecials.has(spName)) continue;
+      seenSpecials.add(spName);
+
+      const source = sp.attrs.sourcetext?.trim() || findChild(sp, 'specsource')?.text.trim() || '';
+      const sourceLower = source.toLowerCase();
+      const explicitLevel = parseSignedInt(sp.attrs.level, 0);
+
+      if (
+        (raceNameLower && sourceLower === raceNameLower) ||
+        (section === 'senses' && (!sourceLower || sourceLower === raceNameLower))
+      ) {
+        racialAbilities.push({
+          name: spName,
+          description: desc,
+          level: explicitLevel > 0 ? explicitLevel : 1,
+          ...(source ? { source } : {}),
+        });
+      } else if (source && sourceLower !== 'trait' && sourceLower !== 'feat') {
+        classAbilities.push({
+          name: spName,
+          description: desc,
+          level:
+            explicitLevel > 0 ? explicitLevel : inferClassAbilityLevel(spName, source, actorLevel),
+          source,
+        });
+      }
     }
+  }
+
+  // Hero Lab bakes passive racial skill traits into skill totals without emitting <special> nodes.
+  const raceLabel = raceNode?.attrs.name?.trim() || '';
+  const allTraitAndSpecialNames = [
+    ...traits,
+    ...specialAbilities,
+    ...racialAbilities.map((a) => a.name),
+  ];
+  const addPassiveRacial = (name: string, description: string) => {
+    if (seenSpecials.has(name)) return;
+    seenSpecials.add(name);
+    racialAbilities.push({
+      name,
+      description,
+      level: 1,
+      ...(raceLabel ? { source: raceLabel } : {}),
+    });
+  };
+  if (raceNameLower === 'catfolk') {
+    const replaced = allTraitAndSpecialNames.some((n) =>
+      /^(cat['’]s claws|clever cat|curiosity)\b/i.test(n),
+    );
+    if (!replaced) {
+      addPassiveRacial(
+        'Natural Hunter',
+        'Catfolk receive a +2 racial bonus on Perception, Stealth, and Survival checks.',
+      );
+    }
+  } else if (['elf', 'half-elf', 'gnome', 'halfling'].includes(raceNameLower)) {
+    addPassiveRacial('Keen Senses', 'You receive a +2 racial bonus on Perception checks.');
+    if (raceNameLower === 'halfling') {
+      addPassiveRacial(
+        'Sure-Footed',
+        'Halflings receive a +2 racial bonus on Acrobatics and Climb checks.',
+      );
+    }
+  } else if (raceNameLower === 'half-orc') {
+    addPassiveRacial(
+      'Intimidating',
+      'Half-orcs receive a +2 racial bonus on Intimidate checks due to their fearsome nature.',
+    );
   }
 
   // Prepared spells & caster level
@@ -561,6 +686,9 @@ function parseCharacterNode(params: {
         }
       : undefined,
     alignment: normalizeAlignment(alignNode?.attrs.name),
+    ...(findChild(charNode, 'deity')?.attrs.name?.trim()
+      ? { deity: findChild(charNode, 'deity')?.attrs.name?.trim() }
+      : {}),
     classSummary: classesNode?.attrs.summary ?? charNode.attrs.type ?? '',
     level: parseSignedInt(classesNode?.attrs.level, 1),
     size: normalizeSize(sizeNode?.attrs.name),
@@ -591,8 +719,14 @@ function parseCharacterNode(params: {
     attacks,
     skills,
     feats,
+    ...(Object.keys(featDescriptions).length > 0 ? { featDescriptions } : {}),
+    ...(Object.keys(featLevels).length > 0 ? { featLevels } : {}),
     traits,
+    ...(Object.keys(traitDescriptions).length > 0 ? { traitDescriptions } : {}),
+    ...(Object.keys(traitLevels).length > 0 ? { traitLevels } : {}),
     languages,
+    ...(classAbilities.length > 0 ? { classAbilities } : {}),
+    ...(racialAbilities.length > 0 ? { racialAbilities } : {}),
     specialAbilities,
     oppositionSchools,
     spellsPrepared,
@@ -776,6 +910,80 @@ export function importHeroLabPor(params: {
         if (Number.isSafeInteger(score) && score > 0) base[key] = score;
       }
       if (Object.keys(base).length) parsedPrimary.actor.baseAbilities = base;
+      const hasRogueBonusFeat = picks.some(
+        (p) =>
+          p.attrs.source === 'ClsBonFeat' &&
+          (p.attrs.agentid === 'cHelpRogUn' || p.attrs.agentid === 'cHelpRog'),
+      );
+      let linkedRogueBonusFeat: string | null = null;
+      if (hasRogueBonusFeat && parsedPrimary.actor.level >= 2 && parsedPrimary.actor.featLevels) {
+        const userFeats = findChildren(findChild(primaryCharNode, 'feats'), 'feat')
+          .filter((f) => f.attrs.profgroup !== 'yes' && f.attrs.useradded !== 'no')
+          .map((f) => f.attrs.name ?? '')
+          .filter(Boolean);
+        if (userFeats.length === 1 && userFeats[0]) {
+          parsedPrimary.actor.featLevels[userFeats[0]] = 2;
+          linkedRogueBonusFeat = userFeats[0];
+        }
+      }
+
+      // Extract class talents (e.g. Rogue Talent (Combat Trick), Rage Powers, Discoveries)
+      // listed in Hero Lab's SQ line when omitted from <otherspecials>.
+      const txtEntry = [...entries.entries()].find(
+        ([path]) => path.startsWith(`statblocks_text/${index}_`) && path.endsWith('.txt'),
+      );
+      const sqLine = txtEntry?.[1].toString('utf8').match(/^SQ\s+(.+)$/m)?.[1];
+      if (sqLine) {
+        const talentGroups = [
+          ...sqLine.matchAll(
+            /\b(rogue talents?|rage powers?|discover(?:y|ies)|arcane discover(?:y|ies)|magus arcana|slayer talents?|investigator talents?|ninja tricks?|merc(?:y|ies)|hex(?:es)?|revelations?|vigilante talents?|exploits?)\s*\(([^)]+)\)/gi,
+          ),
+        ];
+        const existingClass = [...(parsedPrimary.actor.classAbilities ?? [])];
+        const existingNames = new Set(existingClass.map((a) => a.name.toLowerCase()));
+        const classSource =
+          existingClass[0]?.source ||
+          parsedPrimary.actor.classSummary.replace(/\s+\d+$/, '').trim() ||
+          undefined;
+        const toTitle = (s: string) => s.trim().replace(/\b[a-z]/g, (ch) => ch.toUpperCase());
+
+        for (const [, rawGroup, rawItems] of talentGroups) {
+          if (!rawGroup || !rawItems) continue;
+          const groupLabel = toTitle(rawGroup.replace(/s$/i, ''));
+          const items = rawItems
+            .split(',')
+            .map((s) => s.trim())
+            .filter(Boolean);
+          items.forEach((rawItem, idx) => {
+            const itemTitle = toTitle(rawItem);
+            const isCombatTrick = rawItem.toLowerCase() === 'combat trick';
+            const displayName =
+              isCombatTrick && linkedRogueBonusFeat
+                ? `${groupLabel}: ${itemTitle} (${linkedRogueBonusFeat})`
+                : `${groupLabel}: ${itemTitle}`;
+            if (
+              existingNames.has(displayName.toLowerCase()) ||
+              existingNames.has(itemTitle.toLowerCase())
+            ) {
+              return;
+            }
+            existingNames.add(displayName.toLowerCase());
+            const level = Math.min(parsedPrimary.actor.level, (idx + 1) * 2);
+            const description = isCombatTrick
+              ? linkedRogueBonusFeat
+                ? `A rogue that selects this talent gains a bonus combat feat (${linkedRogueBonusFeat}).`
+                : 'A rogue that selects this talent gains a bonus combat feat.'
+              : '';
+            existingClass.push({
+              name: displayName,
+              description,
+              level: Math.max(1, level),
+              ...(classSource ? { source: classSource } : {}),
+            });
+          });
+        }
+        if (existingClass.length > 0) parsedPrimary.actor.classAbilities = existingClass;
+      }
     }
   }
   const containers: Container[] = [...parsedPrimary.containers];

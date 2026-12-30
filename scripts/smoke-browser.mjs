@@ -146,6 +146,7 @@ try {
   // All fixtures are ephemeral. Check native modal focus, draft protection and Escape.
   const button = (page, name) => page.getByRole('button', { name, exact: true });
   async function openWithKeys(name, title) {
+    await button(gm, 'GM Tools').click();
     const trigger = button(gm, name);
     await trigger.focus();
     await gm.keyboard.press('Enter');
@@ -157,14 +158,14 @@ try {
     return dialog;
   }
   for (const [name, title] of [
-    ['Import .por', /Hero Lab/],
-    ['Upload Map', /Upload 2D/],
-    ['Modules', /Module Review/],
+    ['Import Hero Lab (.por)', /Hero Lab/],
+    ['Upload Battlemap', /Upload 2D/],
+    ['Modules & Forge', /Module Review/],
   ]) {
     const dialog = await openWithKeys(name, title);
     await gm.keyboard.press('Shift+Tab');
     assert(await dialog.evaluate((el) => el.contains(document.activeElement)));
-    if (name === 'Modules') {
+    if (name === 'Modules & Forge') {
       await dialog
         .locator('input[type=file]')
         .first()
@@ -181,7 +182,7 @@ try {
     }
     await gm.keyboard.press('Escape');
     await dialog.waitFor({ state: 'hidden' });
-    assert(await button(gm, name).evaluate((el) => document.activeElement === el));
+    assert(await button(gm, 'GM Tools').evaluate((el) => document.activeElement === el));
   }
   for (const [width, height] of [
     [1024, 768],
@@ -218,13 +219,13 @@ try {
   await gm.getByText('A test background.', { exact: true }).waitFor();
   await characterHeader.press('Enter');
   await details.waitFor({ state: 'detached' });
-  await button(gm, 'Bio').click();
+  await characterHeader.click();
   await gm.getByText('A test background.', { exact: true }).waitFor();
-  await button(gm, 'Vitals').click();
+  await characterHeader.click();
   const hp = gm.getByRole('region', { name: 'Hit Points', exact: true });
   const current = hp.getByRole('textbox', { name: 'Current HP' });
   const temp = hp.getByRole('textbox', { name: 'Temp HP' });
-  const maxHp = hp.getByRole('button', { name: /^Max HP/ });
+  const maxHp = hp.getByTitle('Show or hide maximum HP breakdown');
   const hpMath = hp.getByRole('region', { name: 'Max HP breakdown' });
   assert.doesNotMatch(await hp.innerText(), /HP roll/);
   await maxHp.click();
@@ -257,16 +258,14 @@ try {
   await gm.getByRole('button', { name: 'Increase HP', disabled: true }).waitFor();
   const ac = gm.getByRole('region', { name: 'AC', exact: true });
   assert.deepEqual(
-    await gm
-      .getByRole('heading', { name: /^(Ability Scores|AC|Saving Throws)$/ })
-      .allTextContents(),
-    ['Ability Scores', 'AC', 'Saving Throws'],
+    await gm.getByRole('heading', { name: /^(Ability Scores|AC|Saves)$/ }).allTextContents(),
+    ['Ability Scores', 'AC', 'Saves'],
   );
   assert(await ac.getByRole('heading', { name: 'AC' }).isVisible());
-  assert.equal(await ac.getByRole('button').count(), 3);
-  const saves = gm.getByRole('region', { name: 'Saving Throws', exact: true });
-  assert(await saves.getByRole('heading', { name: 'Saving Throws' }).isVisible());
-  assert.equal(await saves.getByRole('button').count(), 3);
+  assert.equal(await ac.getByRole('button', { name: /^\(/ }).count(), 3);
+  const saves = gm.getByRole('region', { name: 'Saves', exact: true });
+  assert(await saves.getByRole('heading', { name: 'Saves' }).isVisible());
+  assert.equal(await saves.getByRole('button', { name: /^(Fortitude|Reflex|Will)/ }).count(), 3);
   const reflex = saves.getByRole('button', { name: /^Reflex/ });
   await reflex.click();
   assert(await saves.getByRole('region', { name: 'Reflex breakdown' }).isVisible());
@@ -298,39 +297,42 @@ try {
   assert.doesNotMatch(await normalAc.getAttribute('title'), /suppressed/);
   await normalAc.click();
   const party = gm.getByRole('complementary', { name: 'Party tools' });
-  const spellsTab = party.getByRole('button', { name: /^Spells \(/ });
-  const minionsTab = party.getByRole('button', { name: /^Minions \(/ });
+  const spellsTab = party.getByRole('button', { name: /^Spells$/ });
+  const minionsTab = party.getByRole('button', { name: /^Minions$/ });
   assert(await spellsTab.isVisible());
   await minionsTab.click();
   await party.getByRole('button', { name: 'Open Sheet' }).click();
   assert.equal(await spellsTab.count(), 0);
   assert.equal(await minionsTab.count(), 0);
   assert(await normalAc.isVisible());
-  await party.getByRole('button', { name: /^Dexter Nightshade/ }).click();
-  await button(gm, 'Vitals').click();
-  assert.doesNotMatch(
-    await party.innerText(),
-    /Quick Combat Actions|Tracked Resources|Load:|Buff Toggles|Speed |Init |BAB /i,
-  );
-  await button(gm, 'Attacks').click();
-  await party.getByText(/Target:/).waitFor();
-  await button(gm, 'Feats & Res').click();
-  await party.getByText('Tracked Resources').waitFor();
+  await party.getByRole('button', { name: /^Dexter Nightshade(?!.*Level)/ }).click();
+  await button(gm, 'Core').click();
+  const combat = party.getByRole('region', { name: 'Combat', exact: true });
+  await combat.getByTitle(/^Roll Dagger/).waitFor();
+  await button(gm, 'Features').click();
+  for (const section of ['Racial', 'Class', 'Feats', 'Traits', 'Special Abilities']) {
+    await button(gm, `Add to ${section}`).waitFor();
+  }
+  await button(gm, 'Edit Scribe Scroll').click();
+  await gm.getByRole('dialog', { name: 'Edit feature' }).waitFor();
+  await gm.keyboard.press('Escape');
   await button(gm, 'Gear').click();
   const quantity = party.getByLabel('Quantity of Trail rations', { exact: true });
   await button(gm, 'Increase Trail rations').click();
   await quantity.filter({ hasText: /^31$/ }).waitFor();
   await button(gm, 'Decrease Trail rations').click();
   await quantity.filter({ hasText: /^30$/ }).waitFor();
+  await button(gm, 'Manage Trail rations').click();
   await button(gm, 'Remove Trail rations').click();
   const removeDialog = gm.getByRole('dialog', { name: 'Remove gear' });
   await removeDialog.getByRole('button', { name: 'Cancel' }).click();
   assert.equal(await quantity.innerText(), '30');
+  await button(gm, 'Manage Trail rations').click();
   await button(gm, 'Remove Trail rations').click();
   await removeDialog.getByRole('button', { name: 'Remove' }).click();
   await quantity.waitFor({ state: 'detached' });
   await party.getByRole('button', { name: /^Sheet/ }).click();
-  await gm.getByRole('button', { name: /Digital Dice/ }).press('Enter');
+  await gm.getByRole('button', { name: /Digital$/ }).press('Enter');
   await button(gm, 'Skills').press('Enter');
   assert.equal(await party.getByPlaceholder(/Filter skills/).count(), 0);
   const skill = gm.getByRole('button', { name: /^Roll Perception / });
@@ -349,11 +351,11 @@ try {
   const showPerception = party.getByRole('checkbox', { name: 'Perception', exact: true });
   await showPerception.uncheck();
   assert.equal(await skill.count(), 0);
-  await button(gm, 'Vitals').click();
+  await button(gm, 'Core').click();
   await button(gm, 'Skills').click();
   assert.equal(await skill.count(), 0);
   assert(await danceRoll.isVisible());
-  await visibility.click();
+  assert(await showPerception.isVisible());
   await showPerception.check();
   await visibility.click();
   await inspect.click();
@@ -378,10 +380,10 @@ try {
   await receipt.waitFor();
   await gm.getByRole('button', { name: 'Dismiss', exact: true }).click();
   await receipt.waitFor({ state: 'hidden' });
-  await gm.getByRole('button', { name: /Physical Dice/ }).press('Enter');
+  await gm.getByRole('button', { name: /Physical$/ }).press('Enter');
   // Keep only one software-rendered board active until the two-viewer checks.
   const player = await login('player', 1220);
-  assert.ok(await player.getByRole('button', { name: 'GM View' }).isDisabled());
+  assert.ok(await player.getByRole('button', { name: 'GM', exact: true }).isDisabled());
   const board = gm.locator('[data-board-draws]').first();
   await board.waitFor();
   const draws = () => board.evaluate((el) => Number(el.dataset.boardDraws));

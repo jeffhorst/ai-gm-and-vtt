@@ -77,12 +77,14 @@ export class CampaignMemoryService {
     }
 
     for (const j of Object.values(state.journals)) {
+      if (j.contextEnabled === false) continue;
+      const meta = [j.folder, ...j.tags].filter(Boolean).join(' ');
       rows.push({
         entityType: 'journal',
         entityId: j.id,
         visibility: j.revealed ? j.visibility : 'gm_only',
         title: j.title,
-        body: j.content,
+        body: meta ? `${meta}\n${j.content}` : j.content,
         updatedAt: j.updatedAt,
       });
     }

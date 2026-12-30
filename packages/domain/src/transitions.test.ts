@@ -83,6 +83,7 @@ describe('@aigm/domain pure transitions & visibility projections', () => {
           campaignId: 'gear',
           name: 'Scout',
           kind: 'pc',
+          currency: { pp: 1, gp: 0, sp: 0, cp: 0 },
           hpCurrent: 8,
           hpMax: 8,
           abilities: { str: 10, dex: 10, con: 10, int: 10, wis: 10, cha: 10 },
@@ -130,6 +131,28 @@ describe('@aigm/domain pure transitions & visibility projections', () => {
     expect(state.items['pc-item-food']).toMatchObject({ quantity: 1, containerId: null });
     remove('pc-item-food', 1);
     expect(state.actors.pc?.trackedResources).toHaveLength(0);
+    const purchase = (id: string, valueGp: number, gm = true) =>
+      run(
+        'inventory.purchase_item',
+        {
+          item: { id, ownerActorId: 'pc', name: 'Silver ring', quantity: 2, valueGp },
+        },
+        gm,
+      );
+    expect(() => purchase('ring-a', 1, false)).toThrow(/Forbidden/);
+    purchase('ring-a', 1.23);
+    expect(state.actors.pc?.currency).toEqual({ pp: 0, gp: 7, sp: 5, cp: 4 });
+    expect(state.items['ring-a']?.quantity).toBe(2);
+    expect(() => purchase('ring-a', 1)).toThrow(/new/);
+    expect(() => purchase('ring-b', 4)).toThrow(/Insufficient/);
+    expect(state.items['ring-b']).toBeUndefined();
+    purchase('ring-b', 3.77);
+    expect(state.actors.pc?.currency).toEqual({ pp: 0, gp: 0, sp: 0, cp: 0 });
+    const equip = (itemId: string, equippedSlot: string) =>
+      run('inventory.equip_item', { itemId, equippedSlot });
+    equip('ring-a', 'ring');
+    expect(() => equip('ring-b', 'ring')).toThrow(/Unequip/);
+    equip('ring-b', 'ring2');
   });
 
   it('masks unrevealed secret doors as normal walls and strips hidden tokens, combat entries, gmSecrets, and private whispers', () => {

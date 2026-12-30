@@ -1,4 +1,10 @@
-import type { CampaignState, DomainEvent, ModulePackage, PendingRollRequest } from '@aigm/domain';
+import type {
+  AttackModifier,
+  CampaignState,
+  DomainEvent,
+  ModulePackage,
+  PendingRollRequest,
+} from '@aigm/domain';
 import type { ParsedBestiaryBlueprint, ParsedPf1eSpell, Pf1eCodexNodeRow } from '@aigm/rules-pf1e';
 
 export interface HealthResponse {
@@ -27,6 +33,8 @@ export interface CompendiumSearchItem {
   subcategory: string;
   sourceBook: string;
   summary: string;
+  spellLevel?: number;
+  school?: string;
 }
 
 export interface RuleExcerptResponse {
@@ -229,6 +237,7 @@ export const vttApi = {
       targetId: string;
       attackName: string;
       acKind?: 'normal' | 'touch' | 'flatFooted';
+      activeModifiers?: readonly AttackModifier[];
     },
   ): Promise<{
     result: { hit: boolean; finalDamage: number; attackRoll: { total: number } };
@@ -280,9 +289,13 @@ export const vttApi = {
     q: string,
     category?: string,
     limit = 20,
+    spellClass?: string,
+    spellLevel?: number,
   ): Promise<{ mounted: boolean; count: number; results: CompendiumSearchItem[] }> {
     const params = new URLSearchParams({ q, limit: String(limit) });
     if (category) params.set('category', category);
+    if (spellClass) params.set('spellClass', spellClass);
+    if (spellLevel !== undefined) params.set('spellLevel', String(spellLevel));
     return apiJson(`/api/compendium/search?${params.toString()}`);
   },
 
@@ -452,5 +465,27 @@ export const vttApi = {
       method: 'POST',
       body: JSON.stringify({ ...body, opId: body.opId ?? makeOpId('rest') }),
     });
+  },
+
+  getTtsStatus(): Promise<{
+    geminiAvailable: boolean;
+    openaiAvailable: boolean;
+    geminiModel: string;
+    profiles: Array<{ id: string; geminiVoice: string; openaiVoice: string }>;
+  }> {
+    return apiJson('/api/tts/status');
+  },
+
+  getParsedSpell(slug: string): Promise<{ spell: ParsedPf1eSpell }> {
+    return apiJson(`/api/compendium/spells/${slug.split('/').map(encodeURIComponent).join('/')}`);
+  },
+
+  getRaceTraits(race: string): Promise<{
+    race: string;
+    slug: string;
+    sourceBook: string;
+    traits: Array<{ name: string; description: string; level: number; source: string }>;
+  }> {
+    return apiJson(`/api/compendium/races/${encodeURIComponent(race)}`);
   },
 };
