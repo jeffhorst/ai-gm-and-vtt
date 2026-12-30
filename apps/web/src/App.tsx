@@ -1004,6 +1004,7 @@ export function App() {
               <CharacterSheetPanel
                 campaignId={campaignId}
                 actors={actorsList}
+                items={itemsList}
                 selectedActorId={selectedActorId}
                 targetActorId={targetActorId}
                 sceneActorIds={sceneTokens.map((t) => t.actorId)}

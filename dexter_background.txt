@@ -1,15 +1,14 @@
-Character Overview
-Name: Dexter Nightshade (of House Nightshade)
-Race / Class: Human Male — Wizard (Necromancy School)
-Alignment: Neutral Evil
-Appearance: 5'9", 175 lbs. Pale complexion, black hair, piercing blue eyes, regal yet shadowed features, impeccably dressed in fine dark noble attire.
-Dexter comes from the March of Alder in Edran, on the world of Avenor. For four centuries, his family held Nightshade Hall above the river trade roads.
-Backstory: The Ashes of House Nightshade
+Dexter Nightshade of House Nightshade
+Origin: March of Alder, Edran (Avenor)
+Appearance: Age 26, 5'9", 170 lbs. Pale complexion, black hair, piercing blue eyes, regal yet shadowed features, impeccably dressed in fine dark noble attire.
+
+For four centuries, House Nightshade held Nightshade Hall above the river trade roads of the March of Alder.
+
 I. Blood of the Old Charter
 
 For four centuries, House Nightshade stood among the oldest and most respected noble lineages in the province. Their ancestral seat, Nightshade Hall, had watched over the river-valley trade roads long before the current governor's family ever held a title. The Nightshades were jurists, patrons of the arts, and stern keepers of ancient charters—neither saints nor tyrants, simply an enduring pillar of the realm whose word carried the weight of stone.
 
-Dexter Nightshade was never meant to be a monster. The second son turned heir after an elder brother's childhood fever, Dexter possessed a razor-sharp intellect and an effortless aristocratic bearing. He married Evelina, a sharp-witted daughter of a neighboring house, and together they had two young children, Thomas and Clara. At Nightshade Hall, Dexter's parents—Patriarch Aldous and Matriarch Helena—encouraged his ambition to formalize his arcane gifts at a distant, prestigious collegiate academy. Dexter departed for two years of intensive study, intending to return as an accomplished wizard capable of warding the estate, advising the provincial court, and securing House Nightshade's standing for another century.
+Dexter Nightshade was never meant to be a monster. The second son turned heir after an elder brother's childhood fever, Dexter possessed a razor-sharp intellect and an effortless aristocratic bearing. At twenty he married Evelina, a sharp-witted daughter of a neighboring house, and over the next four years they had two young children, Thomas and Clara. At Nightshade Hall, Dexter's parents—Patriarch Aldous and Matriarch Helena—encouraged his ambition to formalize his arcane gifts at a distant, prestigious collegiate academy. At twenty-four, Dexter departed for two years of intensive study, intending to return at twenty-six as an accomplished wizard capable of warding the estate, advising the provincial court, and securing House Nightshade's standing for another century.
 
 He did not return to a home. He returned to a pyre.
 
@@ -39,40 +38,31 @@ It was Old Bram, the family's longtime steward, his face blistered from the fire
 
 Something inside Dexter did not break so much as freeze solid.
 
-Bram pressed a heavy oilcloth satchel into his arms—salvaged from the hidden priest-hole beneath the chapel before the roof collapsed. Inside lay a substantial cache of ancestral gold (Nightshade sovereigns, bullion bars, and unminted coin) and an ancient family heirloom: a blackened silver signet ring set with a pale, cold star-sapphire, passed down from the shadowy founder of House Nightshade and kept locked away for generations as a mere ceremonial curiosity.
+Bram pressed a heavy oilcloth satchel into his arms—salvaged in haste from the hidden priest-hole beneath the chapel before the roof collapsed. Inside lay an emergency travel cache of ancestral coin and bullion—only a fraction of House Nightshade's true wealth, the greater part of which remains hidden in sealed estate vaults, old ledgers, and confiscated holdings yet to be found or recovered—alongside an ancient family heirloom: a blackened silver signet ring set with a pale, cold star-sapphire, passed down from the shadowy founder of House Nightshade and kept locked away for generations as a mere ceremonial curiosity.
 
 "Run, Master Dexter," Bram begged, weeping. "You are a fugitive of the law. Live, so their names do not die in the dirt." Before Dexter could protest, Bram slipped back toward the patrols to draw them east, buying his young lord the night. Dexter never looked back to see whether the old man survived.
 
 IV. The Cold Awakening
 
-That night, hiding in a rain-drenched ravine miles from the ashes of his life, Dexter slipped the ancestral signet onto his finger. He did not pray to the gods who had watched his children burn in silence. He made a single, quiet vow: never again would his fate—or his flesh—depend on the mercy of lesser men.
+That night, hiding in a rain-drenched ravine miles from the ashes of his life, Dexter slipped the ancestral signet onto his finger. He did not pray for mercy to the gods who had watched his children burn in silence. He made a single, quiet vow: never again would his fate—or his flesh—depend on the mercy of lesser men or distant heavens.
 
 As the oath left his lips, the ring turned ice-cold. A voice—dry, aristocratic, and centuries dead—spoke inside the marrow of his mind.
 
 For four hundred years, the relic had slumbered while House Nightshade grew soft and honorable. Now, awakened by extinction, grief, and ruthless clarity, it recognized a worthy bearer.
 
-Personality, Alignment & Motivations (Neutral Evil)
+V. Temperament, Faith & Ambitions
 
-Dexter is not a frothing maniac. He remains polished, articulate, impeccably groomed, and outwardly courteous—a nobleman who still wears fine clothes funded by his family's salvaged gold, pays his debts on time, and cooperates smoothly with adventuring companions when their goals serve his own.
+Dexter is neither loud nor reckless. He remains polished, articulate, impeccably groomed, and outwardly courteous—a nobleman who still dresses with care, pays his debts on time, and cooperates smoothly with companions whenever their interests align with his own.
 
-His Neutral Evil nature lies in what was burned out of him at Nightshade Hall:
+What died at Nightshade Hall was his faith in institutions and mercy. To Dexter, laws are merely weapons forged by men like Voss, while blind rage is sloppy and gets men caught. He measures people with cold pragmatism—as assets, obstacles, or future instruments. He will protect an ally who strengthens his hand and quietly abandon or dismantle anyone who stands between him and his goals.
 
-No faith in law or honor (not Lawful): Laws are merely weapons forged by men like Voss.
-No taste for senseless chaos (not Chaotic): Rage without precision is sloppy; sloppy men get caught.
-Cold pragmatism: People are assets, obstacles, or corpses waiting to be useful. He will protect an ally who makes him stronger and abandon—or quietly harvest—anyone who stands between him and ascension.
+- The Path to Lichdom: Mortality is the ultimate weakness. Good men die in their sleep to petty governors. Necromancy is Dexter's refusal to remain fragile, and lichdom is his endgame: to shed decay, fear, and time itself, becoming an untouchable sovereign over death. Beneath that iron logic lingers one unspoken, darker temptation—the belief that total mastery over death might one day let him unmake what was done to him, or at least bend the very rules that took his family.
+- The Architectural Ruin of Governor Voss: Dexter does not want a hurried assassination in an alley. He wants to return with terrifying power, dismantle Voss's political empire, ruin his fortune, extinguish his bloodline, and ensure Voss lives just long enough at the end to know exactly whose hand crushed him—and why.
+- The Nightshade Bloodline: Before he sheds his mortal flesh for good, Dexter intends to see the Nightshade line endure—ensuring his house survives him in both name and blood.
+- Faith & Malrec the Undying: Dexter venerates Malrec the Undying not through humble prayer or expectation of divine favor, but as an exemplar of mortal ascension and defiance of death. Having seen the heavens stand silent while Nightshade Hall burned, he remains deeply distrustful of divine intervention; he respects Malrec's accomplishments as a mortal wizard who broke the rule of death through will and intellect, and treats the Undying's doctrine as proof that mortals can seize sovereignty over their own fate rather than beg for it.
 
-Core Motivations:
+VI. The Pale Signet of Nightshade
 
-Power at Almost Any Cost — The Path to Lichdom: Mortality is the ultimate weakness. Good men die in their sleep to petty governors. Necromancy is Dexter's refusal to remain fragile, and lichdom is his endgame: to shed decay, fear, and time itself, becoming an untouchable sovereign over death. Beneath the iron logic lingers one unspoken, darker temptation—the belief that total mastery over death might one day let him unmake what was done to him, or at least bend the very rules that took his family.
-The Architectural Ruin of Governor Voss: Dexter does not want a hurried assassination in an alley. He wants to return with terrifying power, dismantle Voss's political empire, ruin his fortune, extinguish his bloodline, and ensure Voss lives just long enough at the end to know exactly whose hand crushed him—and why.
-Furthering the Nightshade bloodline. he must satisfy flesh demands before accendancy.
-Intelligent Heirloom: The Pale Signet of Nightshade (Stage 1 — Session 1 Ready)
-Item Type: Ancient blackened-silver signet ring set with a pale blue-grey stone (doubles seamlessly as Dexter's Wizard Arcane Bond ring).
-Origin & Persona: Houses the crystallized echoes of Lord Valerius Nightshade, the ruthless founding patriarch who carved House Nightshade's original fortune through forbidden pacts and necromantic statecraft before later generations scrubbed his reputation clean. Valerius is cold, patronizingly regal, fiercely protective of the Nightshade bloodline's survival, and relentlessly encouraging of Dexter's ambition toward undeath.
-Stage 1 Profile (Balanced for Level 1 Play — GM Adjustable):
-Alignment: Neutral Evil
-Mental Stats: Int 12, Wis 10, Cha 12 | Ego: 4 (low enough for a level 1 PC to converse with rather than be dominated, while still asserting an opinion)
-Senses: 30 ft. vision and hearing (only when worn uncovered)
-Communication: Empathy and faint telepathic whispers audible only to Dexter (grows into full telepathy/speech at later stages).
-Stage 1 Dormant Utility (GM-friendly minor perk): Grants a +1 competence bonus on Knowledge (nobility) or Knowledge (arcana) checks related to history/necromancy (or allows casting bleed / disrupt undead / prestidigitation 1/day to keep Dexter's noble clothes immaculate), plus acts as a whisper-quiet advisor that reacts to threats against the Nightshade name.
-Scaling Hook (Future Stages): As Dexter gains levels, commits darker acts of necromancy, or recovers lost Nightshade lore/tomes, the ring awakens through higher stages (e.g., Stage 2: detect undead / gentle repose or bonus necromancy DC; Stage 3: deeper spell-storing or command-undead resonance; Final Stage: serving as the anchor or blueprint for Dexter's eventual phylactery).
+Worn always on Dexter's hand, the Pale Signet of Nightshade is an ancient blackened-silver ring set with a pale blue-grey star sapphire. Within it lingers the crystallized presence of Lord Valerius Nightshade, the ruthless founding patriarch who carved House Nightshade's original fortune through forbidden pacts and necromantic statecraft before later generations scrubbed his reputation clean.
+
+Cold, patronizingly regal, and fiercely protective of the Nightshade bloodline's survival, Valerius whispers only to Dexter—reacting to threats against the family name, recalling centuries-old charters and lineages, and relentlessly encouraging his descendant's climb toward mastery over death.

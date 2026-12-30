@@ -1,4 +1,10 @@
-import type { Actor, AttackEntry, AttackModifier, PendingRollRequest } from '@aigm/domain';
+import type {
+  Actor,
+  AttackEntry,
+  AttackModifier,
+  InventoryItem,
+  PendingRollRequest,
+} from '@aigm/domain';
 import {
   type EffectiveActorStats,
   type EffectiveStatBreakdown,
@@ -110,6 +116,7 @@ const WEAPON_PRESETS: readonly Omit<AttackModifier, 'id'>[] = [
 interface CombatSectionProps {
   readonly campaignId: string;
   readonly actor: Actor;
+  readonly items?: readonly InventoryItem[];
   readonly effective: EffectiveActorStats;
   readonly defaultTarget: Actor | null;
   readonly diceMode: 'digital' | 'physical';
@@ -135,6 +142,7 @@ interface CombatSectionProps {
 export function CombatSection({
   campaignId,
   actor,
+  items,
   effective,
   defaultTarget,
   diceMode,
@@ -820,6 +828,22 @@ export function CombatSection({
               enabledSituationalMods,
               effective.attackModifier,
             );
+            const ammoInfo = (() => {
+              if (!atk.ammunition || !items) return null;
+              const targetName = atk.ammunition.name.trim().toLowerCase();
+              const matching = items.filter(
+                (item) =>
+                  item.ownerActorId === actor.id &&
+                  item.name.trim().toLowerCase() === targetName,
+              );
+              const total = matching.reduce((sum, item) => sum + Math.max(0, item.quantity), 0);
+              const ready = atk.ammunition.preferredContainerId
+                ? matching
+                    .filter((item) => item.containerId === atk.ammunition?.preferredContainerId)
+                    .reduce((sum, item) => sum + Math.max(0, item.quantity), 0)
+                : total;
+              return { name: atk.ammunition.name, ready, total, hasPreferred: Boolean(atk.ammunition.preferredContainerId) };
+            })();
             const open = !managing && expandedAttackId === atk.id;
             return (
               <div
@@ -848,6 +872,28 @@ export function CombatSection({
                       <span className="shrink-0 rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-medium text-slate-300">
                         {kindLabel(atk.kind)}
                       </span>
+                      {ammoInfo && (
+                        <span
+                          title={
+                            ammoInfo.hasPreferred && ammoInfo.ready !== ammoInfo.total
+                              ? `${ammoInfo.name}: ${ammoInfo.ready} ready, ${ammoInfo.total} total`
+                              : `${ammoInfo.name}: ${ammoInfo.total} remaining`
+                          }
+                          className={`shrink-0 rounded px-1.5 py-0.5 font-mono text-[10px] font-medium ${
+                            ammoInfo.total === 0
+                              ? 'bg-rose-950/80 text-rose-300'
+                              : ammoInfo.ready === 0
+                                ? 'bg-amber-950/80 text-amber-300'
+                                : 'bg-slate-800/90 text-sky-300'
+                          }`}
+                        >
+                          {ammoInfo.total === 0
+                            ? '0 left'
+                            : ammoInfo.hasPreferred && ammoInfo.ready !== ammoInfo.total
+                              ? `${ammoInfo.ready}/${ammoInfo.total}`
+                              : `${ammoInfo.total} left`}
+                        </span>
+                      )}
                       {atk.hidden && (
                         <span className="shrink-0 rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-amber-300/80">
                           Hidden

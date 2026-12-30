@@ -88,8 +88,13 @@ export function PartyGearPanel(props: PartyGearPanelProps) {
 
   const [selectedOwnerId, setSelectedOwnerId] = useState<string>(primaryPc?.id ?? 'PARTY_STASH');
   const [search, setSearch] = useState('');
+  const [collapsedContainers, setCollapsedContainers] = useState<Record<string, boolean>>({});
   const [removing, setRemoving] = useState<InventoryItem | null>(null);
   const [pending, setPending] = useState<string | null>(null);
+
+  function toggleContainer(containerId: string) {
+    setCollapsedContainers((prev) => ({ ...prev, [containerId]: !prev[containerId] }));
+  }
 
   async function changeQuantity(item: InventoryItem, delta: 1 | -1) {
     if (delta === -1 && item.quantity === 1) {
@@ -652,23 +657,36 @@ export function PartyGearPanel(props: PartyGearPanelProps) {
       {ownerContainers.map((cont) => {
         const contItems = ownerItems.filter((i) => i.containerId === cont.id);
         const insideWeight = contItems.reduce((s, i) => s + i.weightEachLb * i.quantity, 0);
+        const isSearching = search.trim().length > 0;
+        const collapsed = Boolean(collapsedContainers[cont.id]) && !(isSearching && contItems.length > 0);
         return (
           <div
             key={cont.id}
             className="flex flex-col gap-1.5 rounded-lg border border-slate-800 bg-slate-900/50 p-2"
           >
-            <div className="flex items-center justify-between">
-              <span className="font-semibold text-sky-200">{cont.name}</span>
-              <span className="text-[10px] text-slate-400">
+            <button
+              type="button"
+              aria-expanded={!collapsed}
+              onClick={() => toggleContainer(cont.id)}
+              className="flex w-full cursor-pointer items-center justify-between gap-2 text-left transition hover:opacity-90"
+            >
+              <span className="min-w-0 truncate font-semibold text-sky-200">
+                {cont.name}
+                <span className="ml-1.5 font-normal text-[10px] text-slate-400">
+                  ({contItems.length})
+                </span>
+              </span>
+              <span className="shrink-0 text-[10px] text-slate-400">
                 {insideWeight.toFixed(1)} lb inside
                 {cont.ignoresContentWeight ? ' (0 lb carried!)' : ''}
               </span>
-            </div>
-            {contItems.length === 0 ? (
-              <div className="text-[10px] italic text-slate-500">Empty container</div>
-            ) : (
-              contItems.map(renderItemRow)
-            )}
+            </button>
+            {!collapsed &&
+              (contItems.length === 0 ? (
+                <div className="text-[10px] italic text-slate-500">Empty container</div>
+              ) : (
+                contItems.map(renderItemRow)
+              ))}
           </div>
         );
       })}

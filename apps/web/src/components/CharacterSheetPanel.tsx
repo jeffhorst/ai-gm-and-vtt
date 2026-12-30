@@ -3,6 +3,7 @@ import type {
   AttackEntry,
   AttackModifier,
   FeatureChange,
+  InventoryItem,
   PendingRollRequest,
   SheetModifier,
   SkillEntry,
@@ -114,6 +115,7 @@ type SheetTab = 'vitals' | 'skills' | 'spells' | 'abilities' | 'minions';
 interface CharacterSheetPanelProps extends HpControls {
   readonly campaignId: string;
   readonly actors: readonly Actor[];
+  readonly items?: readonly InventoryItem[];
   readonly selectedActorId: string | null;
   readonly sceneActorIds: readonly string[];
   readonly targetActorId: string | null;
@@ -201,6 +203,7 @@ export function CharacterSheetPanel(props: CharacterSheetPanelProps) {
   const {
     campaignId,
     actors,
+    items,
     selectedActorId,
     targetActorId,
     sceneActorIds,
@@ -865,6 +868,7 @@ export function CharacterSheetPanel(props: CharacterSheetPanelProps) {
           <CombatSection
             campaignId={campaignId}
             actor={actor}
+            items={items}
             effective={effective}
             defaultTarget={defaultTarget}
             diceMode={diceMode}
