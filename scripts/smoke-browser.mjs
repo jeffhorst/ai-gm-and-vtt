@@ -43,25 +43,7 @@ try {
     logLevel: 'error',
   });
   await web.listen();
-  browser = await chromium.launch({
-    channel: process.env.BROWSER_CHANNEL || 'chrome',
-    headless: true,
-    args: ['--enable-unsafe-swiftshader'],
-  });
   const errors = [];
-  async function login(username, width) {
-    const page = await browser.newPage({ viewport: { width, height: 900 } });
-    page.setDefaultTimeout(15000);
-    page.on('pageerror', (e) => errors.push(e.message));
-    await page.goto(origin);
-    await page.getByLabel('Username').fill(username);
-    await page.getByLabel('Password').fill(password);
-    await page.getByRole('button', { name: 'Sign in' }).click();
-    await page.getByText('● Live', { exact: true }).waitFor();
-    await page.locator('canvas').first().waitFor();
-    return page;
-  }
-  const gm = await login('gm', 1500);
   // Real browser zoom on an isolated Chromium profile. Confirm the effective
   // dimensions so an ignored preference cannot silently pass this test.
   const profile = mkdtempSync(resolve(tmpdir(), 'vtt-zoom-'));
@@ -88,12 +70,13 @@ try {
     await zoom.getByLabel('Username').fill('gm');
     await zoom.getByLabel('Password').fill(password);
     await zoom.getByLabel('Password').press('Enter');
-    await zoom.getByTestId('pixi-battlemap-host').waitFor({ timeout: 10000 });
+    await zoom.locator('[data-board-draws] canvas').waitFor();
     assert((await zoom.getByTestId('pixi-battlemap-host').boundingBox()).height >= 140);
     for (const name of ['Party', 'Table', 'Board']) {
       const tab = zoom.getByRole('button', { name, exact: true });
-      await tab.press('Enter');
-      assert.equal(await tab.getAttribute('aria-pressed'), 'true');
+      await tab.focus();
+      await zoom.keyboard.press('Enter');
+      await tab.and(zoom.locator('[aria-pressed="true"]')).waitFor();
     }
     const tree = await zoom.locator('body').ariaSnapshot();
     assert.match(tree, /main "Game board"/);
@@ -104,6 +87,23 @@ try {
     await zoomContext?.close();
     rmSync(profile, { recursive: true, force: true, maxRetries: 4 });
   }
+  browser = await chromium.launch({
+    channel: process.env.BROWSER_CHANNEL || 'chrome',
+    headless: true,
+    args: ['--enable-unsafe-swiftshader'],
+  });
+  async function login(username, width) {
+    const page = await browser.newPage({ viewport: { width, height: 900 } });
+    page.on('pageerror', (e) => errors.push(e.message));
+    await page.goto(origin);
+    await page.getByLabel('Username').fill(username);
+    await page.getByLabel('Password').fill(password);
+    await page.getByRole('button', { name: 'Sign in' }).click();
+    await page.getByText('● Live', { exact: true }).waitFor();
+    await page.locator('[data-board-draws] canvas').waitFor();
+    return page;
+  }
+  const gm = await login('gm', 1500);
   // Exercise the lazy PDF chunk using a one-page, locally generated document.
   const sheet = await browser.newPage();
   await sheet.setContent('<p>Campaign fixture</p>');
@@ -142,8 +142,7 @@ try {
     role: 'player',
     actorIds: ['actor-dexter-nightshade'],
   });
-  const player = await login('player', 1220);
-  assert.ok(await player.getByRole('button', { name: 'GM View' }).isDisabled());
+
   // All fixtures are ephemeral. Check native modal focus, draft protection and Escape.
   const button = (page, name) => page.getByRole('button', { name, exact: true });
   async function openWithKeys(name, title) {
@@ -151,7 +150,7 @@ try {
     await trigger.focus();
     await gm.keyboard.press('Enter');
     const dialog = gm.getByRole('dialog', { name: title });
-    await dialog.waitFor({ timeout: 3000 });
+    await dialog.waitFor();
     assert(
       await dialog.evaluate((el) => el.matches(':modal') && el.contains(document.activeElement)),
     );
@@ -181,7 +180,7 @@ try {
       gm.once('dialog', (prompt) => prompt.accept());
     }
     await gm.keyboard.press('Escape');
-    await dialog.waitFor({ state: 'hidden', timeout: 3000 });
+    await dialog.waitFor({ state: 'hidden' });
     assert(await button(gm, name).evaluate((el) => document.activeElement === el));
   }
   for (const [width, height] of [
@@ -211,11 +210,14 @@ try {
   const skill = gm.getByRole('button', { name: /^Roll Perception / });
   await skill.press('Enter');
   const physical = gm.getByRole('dialog', { name: 'Physical Die-Face Entry' });
-  await physical.waitFor({ timeout: 3000 });
+  await physical.waitFor();
   await gm.keyboard.press('Escape');
   await physical.waitFor({ state: 'hidden' });
   assert(await skill.evaluate((el) => el === document.activeElement));
   await gm.getByRole('button', { name: /Physical Dice/ }).press('Enter');
+  // Keep only one software-rendered board active until the two-viewer checks.
+  const player = await login('player', 1220);
+  assert.ok(await player.getByRole('button', { name: 'GM View' }).isDisabled());
   const board = gm.locator('[data-board-draws]').first();
   await board.waitFor();
   const draws = () => board.evaluate((el) => Number(el.dataset.boardDraws));
