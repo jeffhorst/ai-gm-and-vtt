@@ -19,6 +19,7 @@ import {
 } from './entities.js';
 import type { CommandEnvelope, DomainEvent } from './events.js';
 import { FeatureChangeSchema, changeFeature } from './features.js';
+import { runGearLine, setGearQuantity, spendCopper } from './gear.js';
 import {
   EntityIdSchema,
   type UiAttention,
@@ -136,6 +137,10 @@ export const CommandPayloadSchemas = {
   }),
   'inventory.upsert_item': z.object({
     item: InventoryItemSchema,
+  }),
+  'inventory.command': z.object({
+    text: z.string().trim().min(1).max(2000),
+    defaultActorId: EntityIdSchema.optional(),
   }),
   'inventory.purchase_item': z.object({ item: InventoryItemSchema }),
   'inventory.equip_item': z.object({
@@ -286,6 +291,7 @@ const PLAYER_ALLOWED_COMMANDS = new Set<string>([
   'actor.set_bio',
   'actor.change_feature',
   'actor.consume_spell_slot',
+  'inventory.command',
   'inventory.equip_item',
   'inventory.unequip_item',
   'inventory.transfer_item',
@@ -919,25 +925,10 @@ export function applyCommandToState(params: {
           : nextState.actors[item.ownerActorId]?.currency;
       if (!purse) throw new Error('Buyer not found.');
       const unit = Math.round(item.valueGp * 100);
-      let due = unit * item.quantity;
+      const due = unit * item.quantity;
       if (!Number.isSafeInteger(due) || due <= 0 || unit / 100 !== item.valueGp)
         throw new Error('Enter a positive price in whole copper pieces.');
-      // Spend smaller denominations first, breaking a larger coin only when necessary.
-      for (const [coin, value] of [
-        ['cp', 1],
-        ['sp', 10],
-        ['gp', 100],
-        ['pp', 1000],
-      ] as const) {
-        const take = Math.min(purse[coin], Math.ceil(due / value));
-        purse[coin] -= take;
-        due -= take * value;
-        if (due <= 0) break;
-      }
-      if (due > 0) throw new Error('Insufficient funds.');
-      purse.gp += Math.floor(-due / 100);
-      purse.sp += Math.floor(-due / 10) % 10;
-      purse.cp += -due % 10;
+      spendCopper(purse, due);
       nextState.items[item.id] = item;
       uiAttention = {
         domains: ['party_gear', 'character'],
@@ -959,150 +950,55 @@ export function applyCommandToState(params: {
       break;
     }
 
-    case 'inventory.equip_item': {
-      const { itemId, equippedSlot } = CommandPayloadSchemas['inventory.equip_item'].parse(
+    case 'inventory.command': {
+      const { text, defaultActorId } = CommandPayloadSchemas['inventory.command'].parse(
         command.payload,
       );
-      const item = nextState.items[itemId];
-      if (!item) throw new Error(`Item not found: ${itemId}`);
-      if (
-        equippedSlot !== 'worn' &&
-        Object.values(nextState.items).some(
-          (other) =>
-            other.ownerActorId === item.ownerActorId &&
-            other.id !== item.id &&
-            other.equippedSlot === equippedSlot,
+      const table = nextState.channels['chan-public'];
+      if (table?.kind !== 'public' || table.visibility !== 'party')
+        throw new Error('Table Chat unavailable.');
+      const lines = text.split(/\r?\n/);
+      if (lines.length > 20) throw new Error('Use at most 20 gear commands per transaction.');
+      const receipt = lines
+        .map((line, index) =>
+          runGearLine(
+            nextState,
+            command.issuedBy.role === 'gm' && defaultActorId
+              ? { ...command.issuedBy, actorId: defaultActorId }
+              : command.issuedBy,
+            line,
+            `gear-${eventId}-${index}`,
+            (type, payload) => editGear(nextState, { type, payload }).summary,
+          ),
         )
-      )
-        throw new Error('Unequip the item in that slot first.');
-      item.equippedSlot = equippedSlot;
-      item.containerId = null;
+        .join('\n');
+      const id = `gear-${eventId}`;
+      nextState.messages[id] = {
+        id,
+        campaignId: nextState.campaign.id,
+        channelId: table.id,
+        senderName: command.issuedBy.role === 'gm' ? 'GM · Gear' : 'Player · Gear',
+        senderActorId: null,
+        body: receipt,
+        visibility: 'party',
+        createdAt: nowIso,
+      };
       uiAttention = {
-        domains: ['party_gear', 'character'],
-        entityId: item.id,
-        summary: `Equipped ${item.name} (${equippedSlot}).`,
+        domains: ['party_gear', 'character', 'chronicle'],
+        entityId: id,
+        summary: receipt.slice(0, 280),
         severity: 'info',
       };
       break;
     }
-
-    case 'inventory.unequip_item': {
-      const { itemId } = CommandPayloadSchemas['inventory.unequip_item'].parse(command.payload);
-      const item = nextState.items[itemId];
-      if (!item) throw new Error(`Item not found: ${itemId}`);
-      item.equippedSlot = null;
-      uiAttention = {
-        domains: ['party_gear', 'character'],
-        entityId: item.id,
-        summary: `Unequipped ${item.name}.`,
-        severity: 'info',
-      };
-      break;
-    }
-
-    case 'inventory.transfer_item': {
-      const { itemId, targetOwnerActorId, targetContainerId } = CommandPayloadSchemas[
-        'inventory.transfer_item'
-      ].parse(command.payload);
-      const item = nextState.items[itemId];
-      if (!item) throw new Error(`Item not found: ${itemId}`);
-      if (targetContainerId && !nextState.containers[targetContainerId]) {
-        throw new Error(`Container not found: ${targetContainerId}`);
-      }
-      item.ownerActorId = targetOwnerActorId;
-      item.containerId = targetContainerId;
-      item.equippedSlot = null;
-      const destLabel = targetContainerId
-        ? (nextState.containers[targetContainerId]?.name ?? targetContainerId)
-        : targetOwnerActorId
-          ? (nextState.actors[targetOwnerActorId]?.name ?? targetOwnerActorId)
-          : 'Party Stash';
-      uiAttention = {
-        domains: ['party_gear', 'character'],
-        entityId: item.id,
-        summary: `Moved ${item.name} to ${destLabel}.`,
-        severity: 'info',
-      };
-      break;
-    }
-
+    case 'inventory.equip_item':
+    case 'inventory.unequip_item':
+    case 'inventory.transfer_item':
     case 'inventory.adjust_quantity':
-    case 'inventory.remove_item': {
-      const change =
-        command.type === 'inventory.remove_item'
-          ? CommandPayloadSchemas['inventory.remove_item'].parse(command.payload)
-          : CommandPayloadSchemas['inventory.adjust_quantity'].parse(command.payload);
-      const item = nextState.items[change.itemId];
-      if (!item) throw new Error(`Item not found: ${change.itemId}`);
-      const removing = 'expectedQuantity' in change;
-      if (removing && item.quantity !== change.expectedQuantity)
-        throw new Error('Quantity changed. Review the stack before removing it.');
-      const quantity = removing ? 0 : item.quantity + change.delta;
-      if (!removing && (!Number.isSafeInteger(quantity) || quantity < 1))
-        throw new Error('Use Remove to delete the last copy.');
-
-      // Hero Lab creates related records with the same owner and item slug.
-      const owner = item.ownerActorId ? nextState.actors[item.ownerActorId] : undefined;
-      const prefix = `${item.ownerActorId}-item-`;
-      if (owner && item.id.startsWith(prefix)) {
-        const slug = item.id.slice(prefix.length);
-        const tracker = owner.trackedResources.find((r) => r.id === `${owner.id}-res-${slug}`);
-        if (tracker && removing) {
-          owner.trackedResources = owner.trackedResources.filter((r) => r !== tracker);
-        } else if (tracker && item.charges === null && tracker.max === item.quantity) {
-          tracker.current = Math.max(0, tracker.current + quantity - item.quantity);
-          tracker.max = quantity;
-        }
-        const bag = nextState.containers[`${owner.id}-cont-${slug}`];
-        if (removing && bag?.ownerActorId === owner.id) {
-          for (const content of Object.values(nextState.items)) {
-            if (content.containerId === bag.id) content.containerId = null;
-          }
-          for (const child of Object.values(nextState.containers)) {
-            if (child.parentContainerId === bag.id) child.parentContainerId = null;
-          }
-          delete nextState.containers[bag.id];
-        }
-      }
-      if (removing) delete nextState.items[item.id];
-      else item.quantity = quantity;
-      uiAttention = {
-        domains: ['party_gear', 'character'],
-        entityId: item.id,
-        summary: removing
-          ? `Removed ${item.name} ×${item.quantity}.`
-          : `${item.name} ×${quantity}.`,
-        severity: 'info',
-      };
+    case 'inventory.remove_item':
+    case 'inventory.consume_item':
+      uiAttention = editGear(nextState, command);
       break;
-    }
-
-    case 'inventory.consume_item': {
-      const { itemId, amount } = CommandPayloadSchemas['inventory.consume_item'].parse(
-        command.payload,
-      );
-      const item = nextState.items[itemId];
-      if (!item) throw new Error(`Item not found: ${itemId}`);
-      if (item.charges !== null) {
-        if (item.charges < amount) {
-          throw new Error(`Not enough charges on ${item.name} (${item.charges} < ${amount}).`);
-        }
-        item.charges -= amount;
-      } else {
-        if (item.quantity < amount) {
-          throw new Error(`Not enough quantity of ${item.name} (${item.quantity} < ${amount}).`);
-        }
-        item.quantity -= amount;
-      }
-      uiAttention = {
-        domains: ['party_gear', 'character'],
-        entityId: item.id,
-        summary: `Consumed ${amount}x ${item.name}.`,
-        severity: 'info',
-      };
-      break;
-    }
-
     case 'loot.create_drop': {
       const { drop } = CommandPayloadSchemas['loot.create_drop'].parse(command.payload);
       nextState.lootDrops[drop.id] = drop;
@@ -1481,6 +1377,22 @@ export function applyCommandToState(params: {
         rollData.visibility,
         rollData.actorId ? (nextState.actors[rollData.actorId]?.visibility ?? 'gm_only') : 'party',
       );
+      // Store the same summary as the toast in the roll's own snapshot. This
+      // keeps retries, undo and reconnect from creating extra chat entries.
+      const table = nextState.channels['chan-public'];
+      if (visibility === 'party' && table?.kind === 'public' && table.visibility === 'party') {
+        const id = `roll-${eventId}`;
+        nextState.messages[id] = {
+          id,
+          campaignId: nextState.campaign.id,
+          channelId: table.id,
+          senderActorId: rollData.actorId,
+          senderName: rollData.mode === 'physical' ? 'Physical roll' : 'Dice roll',
+          body: rollData.summary,
+          visibility,
+          createdAt: nowIso,
+        };
+      }
       uiAttention = {
         domains: rollData.attackId
           ? ['combat', 'chronicle', 'party_gear']
@@ -1566,4 +1478,136 @@ export function applyCommandToState(params: {
   };
 
   return { nextState, event };
+}
+
+function editGear(
+  nextState: CampaignState,
+  command: Pick<CommandEnvelope, 'type' | 'payload'>,
+): UiAttention {
+  let uiAttention: UiAttention;
+  switch (command.type) {
+    case 'inventory.equip_item': {
+      const { itemId, equippedSlot } = CommandPayloadSchemas['inventory.equip_item'].parse(
+        command.payload,
+      );
+      const item = nextState.items[itemId];
+      if (!item) throw new Error(`Item not found: ${itemId}`);
+      if (
+        equippedSlot !== 'worn' &&
+        Object.values(nextState.items).some(
+          (other) =>
+            other.ownerActorId === item.ownerActorId &&
+            other.id !== item.id &&
+            other.equippedSlot === equippedSlot,
+        )
+      )
+        throw new Error('Unequip the item in that slot first.');
+      item.equippedSlot = equippedSlot;
+      item.containerId = null;
+      uiAttention = {
+        domains: ['party_gear', 'character'],
+        entityId: item.id,
+        summary: `Equipped ${item.name} (${equippedSlot}).`,
+        severity: 'info',
+      };
+      break;
+    }
+
+    case 'inventory.unequip_item': {
+      const { itemId } = CommandPayloadSchemas['inventory.unequip_item'].parse(command.payload);
+      const item = nextState.items[itemId];
+      if (!item) throw new Error(`Item not found: ${itemId}`);
+      item.equippedSlot = null;
+      uiAttention = {
+        domains: ['party_gear', 'character'],
+        entityId: item.id,
+        summary: `Unequipped ${item.name}.`,
+        severity: 'info',
+      };
+      break;
+    }
+
+    case 'inventory.transfer_item': {
+      const { itemId, targetOwnerActorId, targetContainerId } = CommandPayloadSchemas[
+        'inventory.transfer_item'
+      ].parse(command.payload);
+      const item = nextState.items[itemId];
+      if (!item) throw new Error(`Item not found: ${itemId}`);
+      if (targetContainerId && !nextState.containers[targetContainerId]) {
+        throw new Error(`Container not found: ${targetContainerId}`);
+      }
+      item.ownerActorId = targetOwnerActorId;
+      item.containerId = targetContainerId;
+      item.equippedSlot = null;
+      const destLabel = targetContainerId
+        ? (nextState.containers[targetContainerId]?.name ?? targetContainerId)
+        : targetOwnerActorId
+          ? (nextState.actors[targetOwnerActorId]?.name ?? targetOwnerActorId)
+          : 'Party Stash';
+      uiAttention = {
+        domains: ['party_gear', 'character'],
+        entityId: item.id,
+        summary: `Moved ${item.name} to ${destLabel}.`,
+        severity: 'info',
+      };
+      break;
+    }
+
+    case 'inventory.adjust_quantity':
+    case 'inventory.remove_item': {
+      const change =
+        command.type === 'inventory.remove_item'
+          ? CommandPayloadSchemas['inventory.remove_item'].parse(command.payload)
+          : CommandPayloadSchemas['inventory.adjust_quantity'].parse(command.payload);
+      const item = nextState.items[change.itemId];
+      if (!item) throw new Error(`Item not found: ${change.itemId}`);
+      const removing = 'expectedQuantity' in change;
+      if (removing && item.quantity !== change.expectedQuantity)
+        throw new Error('Quantity changed. Review the stack before removing it.');
+      const quantity = removing ? 0 : item.quantity + change.delta;
+      if (!removing && (!Number.isSafeInteger(quantity) || quantity < 1))
+        throw new Error('Use Remove to delete the last copy.');
+
+      setGearQuantity(nextState, item, quantity);
+      uiAttention = {
+        domains: ['party_gear', 'character'],
+        entityId: item.id,
+        summary: removing
+          ? `Removed ${item.name} ×${item.quantity}.`
+          : `${item.name} ×${quantity}.`,
+        severity: 'info',
+      };
+      break;
+    }
+
+    case 'inventory.consume_item': {
+      const { itemId, amount } = CommandPayloadSchemas['inventory.consume_item'].parse(
+        command.payload,
+      );
+      const item = nextState.items[itemId];
+      if (!item) throw new Error(`Item not found: ${itemId}`);
+      if (item.charges !== null) {
+        if (item.charges < amount) {
+          throw new Error(`Not enough charges on ${item.name} (${item.charges} < ${amount}).`);
+        }
+        item.charges -= amount;
+      } else {
+        if (item.quantity < amount) {
+          throw new Error(`Not enough quantity of ${item.name} (${item.quantity} < ${amount}).`);
+        }
+        item.quantity -= amount;
+      }
+      uiAttention = {
+        domains: ['party_gear', 'character'],
+        entityId: item.id,
+        summary: `Consumed ${amount}x ${item.name}.`,
+        severity: 'info',
+      };
+      break;
+    }
+
+    default:
+      throw new Error('Unknown gear edit.');
+  }
+  return uiAttention;
 }

@@ -178,6 +178,7 @@ export interface LiveSceneSnapshot {
   }>;
   readonly pendingPlayerActions: readonly PlayerActionItem[];
   readonly pendingRollRequests: readonly PendingRollRequest[];
+  readonly standingInstructions?: string[];
   readonly recentMessages: ReadonlyArray<{
     readonly channelId: string;
     readonly senderName: string;
@@ -500,6 +501,17 @@ export function buildLiveSceneSnapshot(params: {
       })),
     pendingPlayerActions: pendingPlayerActions.filter((a) => !a.acknowledged),
     pendingRollRequests,
+    ...(includeGmSecrets
+      ? {
+          standingInstructions: Object.values(state.journals)
+            .filter(
+              (entry) =>
+                entry.visibility === 'gm_only' &&
+                entry.title.startsWith('Standing GM instructions:'),
+            )
+            .map((entry) => entry.content),
+        }
+      : {}),
     recentMessages,
   };
 }

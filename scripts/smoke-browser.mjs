@@ -388,7 +388,27 @@ try {
   await board.waitFor();
   const draws = () => board.evaluate((el) => Number(el.dataset.boardDraws));
   const beforeChat = await draws();
+  // The roll was made before this player connected. Its Table Chat entry must survive a fresh connection.
+  const rollPost = player
+    .locator('p')
+    .filter({ hasText: /Physical roll .*Perception.*faces \[3\]/ });
+  await rollPost.first().waitFor();
+  assert.equal(await rollPost.count(), 1);
   const chat = player.getByPlaceholder('Speak or type');
+  await player.getByText('Gear commands', { exact: true }).click();
+  await player.getByRole('button', { name: '/coin Party +12sp', exact: true }).click();
+  await chat.press('Enter');
+  await gm
+    .getByText(/Party · \+12sp/)
+    .first()
+    .waitFor();
+  await player.getByText('Gear commands', { exact: true }).click();
+  await chat.fill('/buy Party "Test lantern" 2sp 2 lb=1');
+  await chat.press('Enter');
+  await gm
+    .getByText(/Bought 2 × Test lantern for 4sp/)
+    .first()
+    .waitFor();
   await chat.fill('Browser check one');
   await chat.press('Enter');
   await gm.getByText('Browser check one', { exact: true }).first().waitFor();

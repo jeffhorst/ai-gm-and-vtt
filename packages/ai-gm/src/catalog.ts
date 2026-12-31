@@ -199,7 +199,7 @@ export const AI_GM_TOOL_CATALOG: readonly AiGmToolDescriptor[] = [
     name: 'roll_check',
     category: 'mechanics',
     description:
-      'Execute a deterministic PF1e skill check for an actor and record an auditable roll event.',
+      'Record a skill check. Sense Motive is private and requires method, subjectId, situationId and reason instead of dc. Skip ordinary dialogue. One hunch after observedMinutes >= 1 per NPC/situation. For each actual bluff supply attemptId and NPC sheet or established bluffBonus, plus applicable bluffAdjustment.',
     mutatesState: true,
     inputSchema: {
       type: 'object',
@@ -207,6 +207,30 @@ export const AI_GM_TOOL_CATALOG: readonly AiGmToolDescriptor[] = [
         actorId: { type: 'string' },
         skillName: { type: 'string' },
         dc: { type: 'number' },
+        method: {
+          type: 'string',
+          enum: ['hunch', 'bluff', 'enchantment', 'domination', 'secret_message'],
+        },
+        subjectId: {
+          type: 'string',
+          description: 'Stable actor or dossier ID, otherwise a consistent NPC key',
+        },
+        situationId: { type: 'string', description: 'Reuse until circumstances materially change' },
+        reason: {
+          type: 'string',
+          description: 'Private trigger and justification for any modifiers',
+        },
+        observedMinutes: { type: 'number' },
+        attemptId: { type: 'string', description: 'Stable unique ID per distinct Bluff attempt' },
+        bluffBonus: {
+          type: 'integer',
+          description: 'Established base bonus only for an NPC without an actor sheet',
+        },
+        bluffAdjustment: { type: 'integer', description: 'Net situational modifier to Bluff' },
+        missingFacts: {
+          type: 'integer',
+          description: 'Missing pieces of information for secret_message',
+        },
       },
       required: ['actorId', 'skillName'],
     },
@@ -331,6 +355,14 @@ export const AI_GM_TOOL_CATALOG: readonly AiGmToolDescriptor[] = [
       },
       required: ['actorId', 'resourceNameOrId', 'delta'],
     },
+  },
+  {
+    name: 'manage_gear',
+    category: 'mechanics',
+    description:
+      'Apply public Table Chat transactions atomically, one command per line. Use party-visible character names/IDs or Party. Quote multiword names. /coin OWNER +/-5gp, /pay FROM TO 2sp, /give OWNER ITEM [qty] [lb=1 gp=2 charges=3 magic], /buy or /sell OWNER ITEM UNITPRICE [qty] (buy accepts lb=), /transfer FROM TO ITEM [container] moves stack, /store OWNER ITEM [container], /equip OWNER ITEM [slot], /unequip OWNER ITEM, /consume or /remove OWNER ITEM [qty]. Use whole pp/gp/sp/cp. Check inspect_party_gear first. Never repeat completed player transactions.',
+    mutatesState: true,
+    inputSchema: { type: 'object', properties: { text: { type: 'string' } }, required: ['text'] },
   },
   {
     name: 'grant_loot',
@@ -576,7 +608,7 @@ export const AI_GM_TOOL_CATALOG: readonly AiGmToolDescriptor[] = [
     name: 'upsert_atlas_hex',
     category: 'vtt',
     description:
-      'Create or update an Overland Hex Atlas site and optionally move the party route marker there.',
+      'Map party-known features described in play. Preserve existing notes and add “Road to Oakhaven.” with the exact adjacent site name for each road. Move the party only on travel.',
     mutatesState: true,
     inputSchema: {
       type: 'object',

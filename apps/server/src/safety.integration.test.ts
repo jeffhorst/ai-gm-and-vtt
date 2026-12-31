@@ -486,3 +486,56 @@ it('denies session reuse after expiration', async () => {
   srv.campaignDb.sqlite.prepare('UPDATE sessions SET expires_at=?').run(new Date(0).toISOString());
   expect((await srv.app.inject({ url: '/api/campaigns', headers })).statusCode).toBe(401);
 });
+
+it('keeps Sense Motive private and disallows repeated hunches and Bluff retries', () => {
+  const run = (args: Record<string, unknown>) =>
+    srv.aiService.executeTool({
+      campaignId: id,
+      toolName: 'roll_check',
+      args: { actorId: raider, skillName: 'Sense Motive', ...args },
+    });
+  const hunch = {
+    method: 'hunch',
+    subjectId: target,
+    situationId: 'interview',
+    reason: 'assess trust',
+    observedMinutes: 1,
+  };
+  const before = state();
+  expect(run({ dc: 20 }).ok).toBe(false);
+  expect(run({ ...hunch, observedMinutes: 0 }).ok).toBe(false);
+  expect(run({ ...hunch, dc: 20 }).ok).toBe(false);
+  expect(run(hunch).data).toMatchObject({
+    dc: 20,
+    visibility: 'gm_only',
+    details: { reason: hunch.reason },
+  });
+  expect(run({ ...hunch, reason: 'second question' }).summary).toContain('Original result');
+  srv.engine.undo(id, gm());
+  expect(run(hunch).ok).toBe(true);
+  expect(run({ ...hunch, situationId: 'after escape' }).ok).toBe(true);
+  const lie = {
+    ...hunch,
+    method: 'bluff',
+    observedMinutes: 0,
+    attemptId: 'claim1',
+    bluffAdjustment: -5,
+  };
+  expect(run({ ...lie, bluffBonus: 10 }).ok).toBe(false);
+  expect(run(lie).data).toMatchObject({
+    visibility: 'gm_only',
+    details: { rounds: [{ bluff: { label: 'Bluff check' } }] },
+  });
+  expect(run({ ...lie, situationId: 'elsewhere' }).ok).toBe(false);
+  expect(run({ ...lie, attemptId: 'claim2' }).ok).toBe(true);
+  const stranger = { ...lie, subjectId: 'stranger' };
+  expect(run(stranger).ok).toBe(false);
+  const result = run({ ...stranger, bluffBonus: 3 }).data as {
+    dc: number;
+    details: { rounds: { bluff: { roll: { total: number; modifierTotal: number } } }[] };
+  };
+  const bluff = result.details.rounds.at(-1)?.bluff.roll;
+  expect(bluff?.modifierTotal).toBe(-2);
+  expect(result.dc).toBe(bluff?.total);
+  expect(state().messages).toEqual(before.messages);
+});

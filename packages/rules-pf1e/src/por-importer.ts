@@ -798,13 +798,18 @@ export function parseCharacterBackground(backgroundText: string): ParsedBackgrou
   let relicPersona: string | null = null;
   let relicChannelName: string | null = null;
 
-  const relicHeader = bio.match(/Intelligent Heirloom:\s*([^\r\n(]+)/i);
+  // The narrative biography uses a numbered heading instead of the legacy label.
+  const relicHeader =
+    bio.match(/Intelligent Heirloom:\s*([^\r\n(]+)/i) ??
+    bio.match(/^(?:[IVXLCDM]+\.[ \t]+)?(The Pale Signet of Nightshade)[ \t]*\r?$/im);
   if (relicHeader?.[1]) {
     relicItemName = relicHeader[1].trim();
     relicChannelName = relicItemName;
   }
 
-  const personaMatch = bio.match(/echoes of\s+([A-Z][a-z]+(?:\s+[A-Z][a-z]+){1,2})/i);
+  const personaMatch = bio.match(
+    /(?:echoes of|crystallized presence of)\s+([A-Z][a-z]+(?:\s+[A-Z][a-z]+){1,2})/i,
+  );
   if (personaMatch?.[1]) {
     relicPersona = personaMatch[1].trim();
   }

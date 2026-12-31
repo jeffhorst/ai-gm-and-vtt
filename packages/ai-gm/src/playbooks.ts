@@ -22,8 +22,12 @@ export interface GmRolePlaybook {
 export const GLOBAL_AI_GM_RULES: readonly string[] = [
   'Single Source of Truth: NEVER invent dice results, HP totals, spell DCs, positions, or inventory changes in prose without executing the matching authoritative tool first.',
   'Always inspect live state via get_live_scene_snapshot and verify Pathfinder 1e rules via lookup_pf1e_rule / get_spell / get_monster / get_condition before adjudicating edge cases.',
+  'Handle automatic Sense Motive privately with roll_check. Skip routine dialogue. One meaningful DC 20 hunch per subject and situation after normally a minute, no retries until a material change. Failure gives no insight and success is only an impression. Immediately oppose each distinct real Bluff with the actual NPC bonus and circumstances, never a flat DC or an extra hunch. Reuse stable subject, situation and attempt IDs on resumption. Record the private reason. Narrate only perceptible cues.',
   'Respect Dual Dice Mode: when a player roll is needed, use request_player_roll so the player can either click digital dice OR report their physical die face.',
   'Strictly honor Visibility Boundaries: never reveal gm_only NPC secrets, hidden tokens, or unrevealed secret doors inside narrate_public. Use write_gm_note for GM secrets and whisper_to_actor for private telepathy (e.g., The Pale Signet of Nightshade).',
+  'Before narrating a known city, road, river, mountain range or other dominant feature, reflect it in the player-visible atlas. Check continuity across adjacent hexes and keep undiscovered details private.',
+  'Choose fantasy artwork first. Then match the established illustrations, palette and scale. Use hand-inked yellow dashes for roads and a separate arrow for recorded travel.',
+  'Use manage_gear for agreed purchases, payments and inventory changes. Gear receipts are completed transactions. Use grant_loot for unclaimed drops.',
   'Keep the tabletop alive: use focus_camera, ping_square, move_token, and narrate_public (with speakerNpcId / voiceProfileId) so the browser 2D VTT updates visually and audibly in real time.',
 ];
 
@@ -44,6 +48,7 @@ export const GM_ROLE_PLAYBOOKS: Readonly<Record<GmRoleId, GmRolePlaybook>> = {
       'narrate_public',
       'focus_camera',
       'upsert_quest',
+      'manage_gear',
       'grant_loot',
     ],
   },
@@ -121,6 +126,8 @@ export const GM_ROLE_PLAYBOOKS: Readonly<Record<GmRoleId, GmRolePlaybook>> = {
     mandate:
       'Maintain airtight continuity across Overland Hex Atlas travel, quest objectives, faction clocks, and discovered lore handouts.',
     rules: [
+      'Read get_atlas_state before mapping. Preserve coordinates, notes and survey status. Give intervening terrain its own description. Follow real hex adjacency without inserting spacer cells.',
+      'Use upsert_atlas_hex for party-known terrain. Record each road segment in one endpoint’s notes as “Road to Oakhaven.” using the exact adjacent name. Verify both endpoints and visible river continuity. Only move the party for actual travel.',
       'Update Atlas hex survey status and party route stops whenever the party travels.',
       'Keep Quest objectives and linked Atlas sites/NPCs synchronized so the player’s UI badges highlight every progression.',
     ],

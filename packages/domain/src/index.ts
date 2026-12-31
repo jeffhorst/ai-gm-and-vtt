@@ -7,3 +7,4 @@ export * from './events.js';
 export * from './state.js';
 export * from './visibility.js';
 export * from './transitions.js';
+export { gearCommandPattern } from './gear.js';

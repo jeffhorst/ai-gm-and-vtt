@@ -37,6 +37,7 @@ import {
 import { z } from 'zod';
 import { type PlayerActionItem, buildLiveSceneSnapshot } from './perception.js';
 import { detectPrivateLeak, extractCampaignSecretSnippets } from './playbooks.js';
+import { senseMotive } from './sense-motive.js';
 
 export const GmAutonomyModeSchema = z.enum(['autonomous', 'confirm_mechanics', 'co_gm_copilot']);
 export type GmAutonomyMode = z.infer<typeof GmAutonomyModeSchema>;
@@ -135,6 +136,7 @@ export interface ToolExecutionResult {
  * `packages/ai-gm` never imports Fastify or SQLite directly.
  */
 export interface AiGmBackendPort {
+  previousSenseMotive(campaignId: string, key: string): string | undefined;
   atomic?<T>(run: () => T): T;
   getCampaignState(campaignId: string): CampaignState;
   dispatchCommand(
@@ -505,6 +507,9 @@ export class AiGmToolExecutor {
           mutatesState: false,
           summary: `Party treasury: ${state.partyTreasury.gp} gp; ${Object.keys(state.items).length} items; ${Object.values(state.lootDrops).filter((d) => !d.claimed).length} unclaimed loot drops.`,
           data: {
+            purses: Object.values(state.actors)
+              .filter((a) => a.visibility === 'party')
+              .map(({ id, name, currency }) => ({ id, name, currency })),
             partyTreasury: state.partyTreasury,
             containers: Object.values(state.containers),
             items: Object.values(state.items),
@@ -655,6 +660,19 @@ export class AiGmToolExecutor {
             mutatesState: true,
             summary: `Actor not found: ${actorId}`,
           };
+        if (skillName.toLowerCase().replace(/[^a-z]/g, '') === 'sensemotive') {
+          const roll = senseMotive(actor, state, args, (key) =>
+            this.port.previousSenseMotive(campaignId, key),
+          );
+          this.port.dispatchCommand(campaignId, 'rules.record_roll', roll, 'ai-skill');
+          return {
+            ok: true,
+            toolName: descriptor.name,
+            mutatesState: true,
+            summary: roll.summary,
+            data: roll,
+          };
+        }
         const res = resolveSkillCheck({ actor, skillName, dc });
         this.port.dispatchCommand(
           campaignId,
@@ -975,6 +993,22 @@ export class AiGmToolExecutor {
         };
       }
 
+      case 'manage_gear': {
+        const result = this.port.dispatchCommand(
+          campaignId,
+          'inventory.command',
+          { text: args.text },
+          'ai-gear',
+        );
+        const receipt = result.state.messages[`gear-${result.event.eventId}`]?.body;
+        return {
+          ok: true,
+          toolName: descriptor.name,
+          mutatesState: true,
+          summary: receipt ?? result.event.uiAttention?.summary ?? 'Gear updated.',
+          data: { revision: result.revision },
+        };
+      }
       case 'grant_loot': {
         const title = String(args.title ?? 'Encounter Loot');
         const rawItems = Array.isArray(args.items)

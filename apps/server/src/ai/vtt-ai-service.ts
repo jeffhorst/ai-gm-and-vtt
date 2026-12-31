@@ -111,6 +111,10 @@ export class VttAiService implements AiGmBackendPort {
     return this.engine.getCampaignState(campaignId, gmViewer);
   }
 
+  previousSenseMotive(campaignId: string, key: string) {
+    return this.engine.previousSenseMotive(campaignId, key);
+  }
+
   atomic<T>(run: () => T): T {
     return this.engine.atomic(run);
   }

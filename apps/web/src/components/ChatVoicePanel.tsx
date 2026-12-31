@@ -1,4 +1,4 @@
-import type { ChatMessage, DomainEvent, MessageChannel } from '@aigm/domain';
+import type { ChatMessage, MessageChannel } from '@aigm/domain';
 import { useEffect, useRef, useState } from 'react';
 import { vttApi } from '../lib/api.js';
 import {
@@ -14,7 +14,6 @@ interface ChatVoicePanelProps {
   readonly channels: readonly MessageChannel[];
   readonly activeChannelId: string;
   readonly messages: readonly ChatMessage[];
-  readonly recentEvents: readonly DomainEvent[];
   readonly draftText: string;
   readonly voiceSettings: VoiceSettings;
   readonly tts: VoiceTtsController;
@@ -29,7 +28,6 @@ export function ChatVoicePanel(props: ChatVoicePanelProps) {
     channels,
     activeChannelId,
     messages,
-    recentEvents,
     draftText,
     voiceSettings,
     tts,
@@ -79,8 +77,6 @@ export function ChatVoicePanel(props: ChatVoicePanelProps) {
   }, []);
 
   const channelMessages = messages.filter((m) => m.channelId === activeChannelId);
-  const rollEvents = recentEvents.filter((e) => e.type === 'rules.roll_recorded').slice(-8);
-
   useEffect(() => {
     if (channelMessages.length > 0) {
       scrollEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -397,54 +393,6 @@ export function ChatVoicePanel(props: ChatVoicePanelProps) {
         )}
       </div>
 
-      {/* Recent Auditable Dice Rolls */}
-      {rollEvents.length > 0 && (
-        <div className="flex flex-col gap-1 rounded-lg border border-sky-900/50 bg-sky-950/20 p-2">
-          <div className="text-[10px] font-semibold uppercase tracking-wide text-sky-300">
-            Recent Dice & Rules Checks
-          </div>
-          {rollEvents.slice(-4).map((evt) => {
-            const p = evt.payload as {
-              label?: string;
-              total?: number;
-              mode?: string;
-              summary?: string;
-              dc?: number | null;
-              success?: boolean | null;
-            };
-            return (
-              <div
-                key={evt.eventId}
-                className="flex items-center justify-between gap-2 rounded bg-slate-950/70 px-2 py-1 text-[11px]"
-              >
-                <div className="min-w-0">
-                  <div className="truncate font-medium text-slate-200">
-                    {p.label ?? evt.type}
-                    {p.mode === 'physical' && (
-                      <span className="ml-1 rounded bg-amber-500/20 px-1 text-[9px] text-amber-300">
-                        PHYS
-                      </span>
-                    )}
-                  </div>
-                  <div className="truncate text-[10px] text-slate-400">{p.summary}</div>
-                </div>
-                <span
-                  className={`shrink-0 rounded px-1.5 py-0.5 font-mono font-bold ${
-                    p.success === true
-                      ? 'bg-emerald-900/70 text-emerald-200'
-                      : p.success === false
-                        ? 'bg-rose-900/70 text-rose-200'
-                        : 'bg-slate-800 text-amber-300'
-                  }`}
-                >
-                  {p.total ?? '—'}
-                </span>
-              </div>
-            );
-          })}
-        </div>
-      )}
-
       {/* Message Feed */}
       <div className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto pr-0.5">
         {channelMessages.length === 0 ? (
@@ -454,19 +402,23 @@ export function ChatVoicePanel(props: ChatVoicePanelProps) {
         ) : (
           channelMessages.map((msg) => {
             const isRelic = activeChannel?.kind === 'relic';
+            const isRoll = msg.id.startsWith('roll-') && activeChannel?.kind === 'public';
             return (
               <div
                 key={msg.id}
                 className={`rounded-lg border p-2 ${
-                  isRelic
-                    ? 'border-purple-500/40 bg-purple-950/25'
-                    : 'border-slate-800 bg-slate-900/70'
+                  isRoll
+                    ? 'border-amber-700/50 bg-amber-950/25'
+                    : isRelic
+                      ? 'border-purple-500/40 bg-purple-950/25'
+                      : 'border-slate-800 bg-slate-900/70'
                 }`}
               >
                 <div className="flex items-center justify-between gap-2">
                   <span
                     className={`font-semibold ${isRelic ? 'text-purple-200' : 'text-amber-200'}`}
                   >
+                    {isRoll && <span aria-hidden="true">⚄ </span>}
                     {msg.senderName}
                   </span>
                   <button
@@ -494,6 +446,40 @@ export function ChatVoicePanel(props: ChatVoicePanelProps) {
         <div ref={scrollEndRef} />
       </div>
 
+      {activeChannelId === 'chan-public' && (
+        <details className="rounded border border-slate-700 px-2 py-1 text-slate-300">
+          <summary className="cursor-pointer text-amber-300">Gear commands</summary>
+          <p className="my-1">
+            Choose an example to edit. Use a character name, me or Party. Quote names with spaces.
+            Prices are per item. Receipts are public.
+          </p>
+          <div className="flex max-h-40 flex-col overflow-y-auto">
+            {[
+              '/coin me -5gp',
+              '/coin Party +12sp',
+              '/pay me Party 1gp',
+              '/give me "Healing Potion" 2 lb=0.1 gp=50',
+              '/buy me Rope 1gp 1 lb=10',
+              '/sell me Rope 5sp',
+              '/transfer me Party Rope',
+              '/store me Rope Backpack',
+              '/equip me Longsword worn',
+              '/unequip me Longsword',
+              '/consume me "Healing Potion"',
+              '/remove me Rope 1',
+            ].map((example) => (
+              <button
+                type="button"
+                key={example}
+                className="text-left font-mono hover:text-amber-300"
+                onClick={() => onDraftChange(example)}
+              >
+                {example}
+              </button>
+            ))}
+          </div>
+        </details>
+      )}
       {/* Message Input */}
       <form onSubmit={handleSubmit} className="flex gap-1.5">
         <input

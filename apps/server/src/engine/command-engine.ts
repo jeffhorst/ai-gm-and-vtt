@@ -108,6 +108,20 @@ export class CommandEngine {
     });
   }
 
+  previousSenseMotive(campaignId: string, key: string): string | undefined {
+    // Exclude undone events and discarded branches.
+    const row = this.handle.sqlite
+      .prepare(
+        `SELECT json_extract(e.payload_json, '$.summary') AS summary
+       FROM domain_events e JOIN campaigns c ON c.id=e.campaign_id
+       JOIN snapshots s ON s.campaign_id=e.campaign_id AND s.seq=e.seq
+       WHERE e.campaign_id=? AND e.type='rules.record_roll' AND s.history_index<=c.cursor_index
+       AND json_extract(e.payload_json, '$.details.senseMotiveKey')=? LIMIT 1`,
+      )
+      .get(campaignId, key) as { summary: string } | undefined;
+    return row?.summary;
+  }
+
   streamHead(campaignId: string) {
     const initial = this.handle.sqlite
       .prepare('SELECT created_at FROM snapshots WHERE campaign_id=? AND history_index=0')

@@ -833,8 +833,7 @@ export function CombatSection({
               const targetName = atk.ammunition.name.trim().toLowerCase();
               const matching = items.filter(
                 (item) =>
-                  item.ownerActorId === actor.id &&
-                  item.name.trim().toLowerCase() === targetName,
+                  item.ownerActorId === actor.id && item.name.trim().toLowerCase() === targetName,
               );
               const total = matching.reduce((sum, item) => sum + Math.max(0, item.quantity), 0);
               const ready = atk.ammunition.preferredContainerId
@@ -842,7 +841,12 @@ export function CombatSection({
                     .filter((item) => item.containerId === atk.ammunition?.preferredContainerId)
                     .reduce((sum, item) => sum + Math.max(0, item.quantity), 0)
                 : total;
-              return { name: atk.ammunition.name, ready, total, hasPreferred: Boolean(atk.ammunition.preferredContainerId) };
+              return {
+                name: atk.ammunition.name,
+                ready,
+                total,
+                hasPreferred: Boolean(atk.ammunition.preferredContainerId),
+              };
             })();
             const open = !managing && expandedAttackId === atk.id;
             return (

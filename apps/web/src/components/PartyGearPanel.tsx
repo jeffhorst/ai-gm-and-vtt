@@ -658,7 +658,8 @@ export function PartyGearPanel(props: PartyGearPanelProps) {
         const contItems = ownerItems.filter((i) => i.containerId === cont.id);
         const insideWeight = contItems.reduce((s, i) => s + i.weightEachLb * i.quantity, 0);
         const isSearching = search.trim().length > 0;
-        const collapsed = Boolean(collapsedContainers[cont.id]) && !(isSearching && contItems.length > 0);
+        const collapsed =
+          Boolean(collapsedContainers[cont.id]) && !(isSearching && contItems.length > 0);
         return (
           <div
             key={cont.id}

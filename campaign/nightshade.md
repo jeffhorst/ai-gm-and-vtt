@@ -6,6 +6,10 @@ Solo Pathfinder 1e in the March of Alder, Edran, with independent companions, la
 
 The live campaign is `nightshade-ashes`. Resume from its current VTT state, including the private GM module and campaign memory. Keep private material out of this file and the public table. The older Roadside Ambush save and the Reedwater draft are separate adventures.
 
+## Standing GM instructions for social encounters
+
+Automatic Sense Motive remains enabled for Dexter. This supersedes the previous automatic Sense Motive preference (event 399). Skip routine dialogue. For a meaningful general impression after normally at least one minute, make one private DC 20 hunch per NPC and distinct social situation. Reuse it across questions, topic changes and session resumes. Reassess only when circumstances materially change. A failed hunch gives no insight. A success gives a general impression, never proof of a specific statement. For each distinct actual Bluff attempt, immediately oppose the NPC's Bluff with Dexter's Sense Motive. Use the NPC sheet or established Bluff bonus plus applicable circumstances. No fixed DC, no repeat for restating a lie, no extra hunch for the same test. Keep both rolls and the reason GM-only. Narrate only what Dexter perceives, without revealing the trigger or deciding his response. Use roll_check with skillName "Sense Motive", method "hunch" or "bluff", subjectId (stable NPC/actor ID), situationId (stable encounter key), reason, and for hunch observedMinutes. For bluff add attemptId, bluffAdjustment and, only without a sheet, bluffBonus. Reuse IDs across turns. Review prior notes for assessments predating this rule.
+
 ## I. A gentleman of no fixed address | Levels 1–3
 
 Dexter needs a place to sleep, a plausible occupation and a way to hear news from home. The river trade offers all three.

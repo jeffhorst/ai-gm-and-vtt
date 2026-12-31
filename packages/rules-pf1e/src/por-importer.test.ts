@@ -1,13 +1,27 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { importHeroLabPor, readZipEntries } from './por-importer.js';
+import { importHeroLabPor, parseCharacterBackground, readZipEntries } from './por-importer.js';
 import { parseXmlSafe } from './xml-safe.js';
 
 describe('Hero Lab .por pure-Node XXE-safe importer', () => {
   it('blocks XML DOCTYPE / ENTITY payloads to prevent XXE attacks', () => {
     const xxePayload = `<?xml version="1.0"?><!DOCTYPE foo [<!ENTITY xxe SYSTEM "file:///etc/passwd">]><root>&xxe;</root>`;
     expect(() => parseXmlSafe(xxePayload)).toThrow(/XXE protection/i);
+  });
+
+  it('supports legacy heirloom labels without treating passing mentions as channels', () => {
+    expect(
+      parseCharacterBackground(
+        'Intelligent Heirloom: The Pale Signet of Nightshade (Stage 1)\r\nOrigin: echoes of Lord Valerius Nightshade, founder.',
+      ),
+    ).toMatchObject({
+      relicChannelName: 'The Pale Signet of Nightshade',
+      relicPersona: 'Lord Valerius Nightshade',
+    });
+    expect(
+      parseCharacterBackground('He wore the Pale Signet of Nightshade.').relicChannelName,
+    ).toBeNull();
   });
 
   it('imports Dexter1.por and dexter_background.txt matching fixtures/dexter/manifest.json', () => {
@@ -32,9 +46,9 @@ describe('Hero Lab .por pure-Node XXE-safe importer', () => {
     expect(bundle.primaryActor.racialAbilityChoice).toBe('int');
     expect(bundle.primaryActor.personal).toEqual({
       gender: 'Male',
-      age: '18',
-      height: `5' 4"`,
-      weight: '140 lb.',
+      age: '26',
+      height: `5' 9"`,
+      weight: '170 lb.',
       hair: 'Black',
       skin: 'Pale',
       eyes: 'Blue',
@@ -42,8 +56,8 @@ describe('Hero Lab .por pure-Node XXE-safe importer', () => {
     expect(bundle.primaryActor.race.toLowerCase()).toBe('human');
     expect(bundle.primaryActor.alignment).toBe(manifest.expectedGoldenStats.alignment);
     expect(bundle.primaryActor.deity).toBe('Malrec the Undying');
-    expect(bundle.primaryActor.bio).toContain('the March of Alder in Edran');
-    expect(bundle.primaryActor.bio).toContain('Avenor');
+    expect(bundle.primaryActor.bio).toBe(backgroundText.trim());
+    expect(bundle.primaryActor.bio).toContain('Origin: March of Alder, Edran (Avenor)');
     expect(bundle.primaryActor.traitDescriptions?.['Inured to Death']).toContain(
       'followers of Malrec, keepers of family crypts in the March of Alder',
     );
@@ -108,7 +122,9 @@ describe('Hero Lab .por pure-Node XXE-safe importer', () => {
     expect(bundle.starterNpcs.some((n) => n.name === 'Governor Hadrian Voss')).toBe(true);
     expect(bundle.starterNpcs.some((n) => n.name === 'Old Bram')).toBe(true);
     expect(bundle.starterChannels).toHaveLength(1);
-    expect(bundle.starterChannels[0]?.name).toContain('Pale Signet');
+    const relic = manifest.expectedGoldenStats.intelligentRelic;
+    expect(bundle.starterChannels[0]?.name).toBe(relic.name);
+    expect(parseCharacterBackground(backgroundText).relicPersona).toBe(relic.persona);
     expect(bundle.starterChannels[0]?.visibility).toBe(`actor:${bundle.primaryActor.id}`);
   });
 });

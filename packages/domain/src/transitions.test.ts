@@ -11,6 +11,49 @@ import {
 const NOW = '2026-12-29T19:30:00.000Z';
 
 describe('@aigm/domain pure transitions & visibility projections', () => {
+  it('posts a public roll once in Table Chat and excludes private rolls and details', () => {
+    let state = createEmptyCampaignState({ id: 'rolls', name: 'Rolls', nowIso: NOW });
+    function record(seq: number, overrides: Record<string, unknown> = {}) {
+      const result = applyCommandToState({
+        state,
+        nextSeq: seq,
+        eventId: `evt-${seq}`,
+        nowIso: NOW,
+        command: {
+          commandId: `cmd-${seq}`,
+          opId: `op-${seq}`,
+          campaignId: 'rolls',
+          type: 'rules.record_roll',
+          issuedBy: { userId: 'gm', role: 'gm', actorId: null },
+          issuedAt: NOW,
+          payload: {
+            label: 'Perception',
+            expression: '1d20+3',
+            total: 18,
+            summary: 'Perception 18 vs DC 15 (Success)',
+            details: { private: 'hidden' },
+            ...overrides,
+          },
+        },
+      });
+      state = result.nextState;
+      return result.event;
+    }
+    const event = record(1);
+    expect(state.messages['roll-evt-1']).toMatchObject({
+      channelId: 'chan-public',
+      body: event.uiAttention?.summary,
+      createdAt: NOW,
+      senderName: 'Dice roll',
+    });
+    record(2, { visibility: 'gm_only' });
+    record(3, { visibility: 'actor:pc' });
+    record(4, { actorId: 'unknown' });
+    expect(Object.keys(state.messages)).toHaveLength(1);
+    record(5, { mode: 'physical' });
+    expect(state.messages['roll-evt-5']?.senderName).toBe('Physical roll');
+    expect(JSON.stringify(state.messages)).not.toContain('hidden');
+  });
   it('distinguishes direct HP edits from damage and healing', () => {
     let state = createEmptyCampaignState({ id: 'hp', name: 'HP', nowIso: NOW });
     state.actors.pc = ActorSchema.parse({
@@ -153,6 +196,35 @@ describe('@aigm/domain pure transitions & visibility projections', () => {
     equip('ring-a', 'ring');
     expect(() => equip('ring-b', 'ring')).toThrow(/Unequip/);
     equip('ring-b', 'ring2');
+    const gear = (text: string) => run('inventory.command', { text });
+    const before = structuredClone(state);
+    for (const bad of [
+      '/coin me +1gp\n/buy me Rope 2gp',
+      '/coin me -1cp',
+      '/give me Rope -2',
+      '/coin another +2gp',
+      '/transfer me another ring-b',
+      '/consume me "Silver ring"',
+      '/coin me +999999999999999999pp',
+      '/buy me "Broken 5sp',
+    ]) {
+      expect(() => gear(bad)).toThrow();
+      expect(state).toEqual(before);
+    }
+    gear('/coin me +1pp\n/buy Scout "Silk Rope" 15sp 2 lb=5\n/buy me "Silk Rope" 15sp lb=5');
+    expect(state.actors.pc?.currency).toEqual({ pp: 0, gp: 5, sp: 5, cp: 0 });
+    const rope = () => Object.values(state.items).find((i) => i.name === 'Silk Rope');
+    expect(rope()).toMatchObject({ quantity: 3, weightEachLb: 5 });
+    gear('/sell me "Silk Rope" 5sp 2\n/pay me Party 5sp');
+    expect(state.partyTreasury.sp).toBe(5);
+    gear('/equip me "Silk Rope"\n/unequip me "Silk Rope"\n/transfer me Party "Silk Rope"');
+    expect(rope()).toMatchObject({ ownerActorId: null, quantity: 1, equippedSlot: null });
+    gear('/remove Party "Silk Rope"');
+    expect(rope()).toBeUndefined();
+    gear('/give me Wand 1 charges=5\n/consume me Wand 2');
+    expect(
+      Object.values(state.items).find((i) => i.name === 'Wand' && i.ownerActorId === 'pc')?.charges,
+    ).toBe(3);
   });
 
   it('masks unrevealed secret doors as normal walls and strips hidden tokens, combat entries, gmSecrets, and private whispers', () => {

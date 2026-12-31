@@ -1,4 +1,4 @@
-import { TABLE_EVENTS, controlsActor } from '@aigm/domain';
+import { TABLE_EVENTS, controlsActor, gearCommandPattern } from '@aigm/domain';
 import type {
   AtlasHexSite,
   CampaignState,
@@ -135,7 +135,6 @@ export function App() {
   const [chatDraft, setChatDraft] = useState('');
 
   // "What Changed" Update Visibility Engine
-  const [recentEvents, setRecentEvents] = useState<DomainEvent[]>([]);
   const [unreadCounts, setUnreadCounts] = useState<Record<UiAttentionDomain, number>>({
     map: 0,
     atlas: 0,
@@ -238,11 +237,6 @@ export function App() {
     if (seen.has(event.eventId)) return;
     seen.add(event.eventId);
     if (seen.size > 256) seen.delete(seen.values().next().value ?? '');
-    setRecentEvents((prev) => {
-      if (prev.some((e) => e.eventId === event.eventId)) return prev;
-      return [...prev.slice(-49), event];
-    });
-
     const attn = event.uiAttention;
     if (attn) {
       setUnreadCounts((prev) => {
@@ -440,7 +434,6 @@ export function App() {
       setStudioOpen(false);
     }
     ttsRef.current?.stopAll();
-    setRecentEvents([]);
     setToasts([]);
     setPendingPhysicalRoll(null);
     setRollReceipt(null);
@@ -708,6 +701,14 @@ export function App() {
   };
 
   const handleSendMessage = (channelId: string, body: string) => {
+    if (channelId === 'chan-public' && body.startsWith('/') && gearCommandPattern.test(body)) {
+      void dispatchCmd(
+        'inventory.command',
+        { text: body, defaultActorId: primaryPcActor?.id },
+        'gear',
+      );
+      return;
+    }
     const senderName =
       perspective === 'player' && primaryPcActor ? primaryPcActor.name : 'Game Master';
     void dispatchCmd(
@@ -1601,7 +1602,6 @@ export function App() {
                 messages={Object.values(state.messages).sort((a, b) =>
                   a.createdAt.localeCompare(b.createdAt),
                 )}
-                recentEvents={recentEvents}
                 draftText={chatDraft}
                 voiceSettings={voiceSettings}
                 tts={ttsRef.current}

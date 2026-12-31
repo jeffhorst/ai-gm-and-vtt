@@ -121,6 +121,32 @@ describe('Phase 4 AI GM Integration: Perception, Tools, Leak Guard, Signals, Inb
     });
     expect(graveRes.ok).toBe(true);
 
+    const beforeTrade = srv.aiService.getCampaignState(campaignId);
+    const trade = await callTool('manage_gear', {
+      text: `/coin ${dexterActorId} +2gp\n/buy ${dexterActorId} "Test rope" 5sp 2 lb=1`,
+    });
+    expect(trade.ok).toBe(true);
+    expect(trade.summary).toContain('Test rope');
+    const updated = srv.aiService.getCampaignState(campaignId);
+    expect(Object.values(updated.items).find((i) => i.name === 'Test rope')).toMatchObject({
+      quantity: 2,
+      weightEachLb: 1,
+    });
+    expect(
+      Object.values(updated.messages).filter((m) => m.body.includes('Test rope')),
+    ).toHaveLength(1);
+    const undoTrade = await srv.app.inject({
+      method: 'POST',
+      url: `/api/campaigns/${campaignId}/undo`,
+      payload: {},
+    });
+    expect(undoTrade.statusCode).toBe(200);
+    const reverted = srv.aiService.getCampaignState(campaignId);
+    expect(reverted.actors[dexterActorId]?.currency).toEqual(
+      beforeTrade.actors[dexterActorId]?.currency,
+    );
+    expect(reverted.items).toEqual(beforeTrade.items);
+    expect(reverted.messages).toEqual(beforeTrade.messages);
     const lootRes = await callTool('grant_loot', {
       title: 'Bandit Lockbox',
       gp: 35,
