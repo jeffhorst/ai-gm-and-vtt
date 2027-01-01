@@ -1,4 +1,11 @@
-import { CommandPayloadSchemas, intersectScope } from '@aigm/domain';
+import {
+  CommandPayloadSchemas,
+  type Speech,
+  VoiceCastSchema,
+  castNpc,
+  intersectScope,
+  npcSpeech,
+} from '@aigm/domain';
 import type {
   AtlasHexSite,
   CampaignState,
@@ -62,6 +69,7 @@ export type EphemeralVttSignal =
       readonly speaker: string;
       readonly text: string;
       readonly profileId: string;
+      readonly speech: Speech;
       readonly visibility: VisibilityScope;
     }
   | {
@@ -1618,15 +1626,37 @@ export class AiGmToolExecutor {
         }
 
         const npc =
-          typeof args.speakerNpcId === 'string' ? state.npcs[args.speakerNpcId] : undefined;
+          typeof args.speakerNpcId === 'string'
+            ? state.npcs[args.speakerNpcId]
+            : Object.values(state.npcs).find(
+                (n) => n.visibility === 'party' && n.name === args.speakerName,
+              );
+        if ((args.speakerNpcId && !npc) || (npc && npc.visibility !== 'party'))
+          throw new Error('Public dialogue requires a visible NPC.');
         const speakerName =
           (typeof args.speakerName === 'string' && args.speakerName.trim()) ||
           npc?.name ||
           'GM Narrator';
-        const voiceProfileId =
+        const named = !/^(gm|gm narrator|narrator|game master|ai gm)$/i.test(speakerName);
+        const profile =
           (typeof args.voiceProfileId === 'string' && args.voiceProfileId.trim()) ||
-          npc?.voiceProfileId ||
-          'gm-narrator';
+          (named ? 'neutral-npc' : 'gm-narrator');
+        const speech: Speech = npc
+          ? npcSpeech(npc)
+          : {
+              profileId: profile,
+              ...(named && profile === 'neutral-npc'
+                ? {
+                    cast: castNpc({
+                      id: speakerName,
+                      name: speakerName,
+                      voiceProfileId: profile,
+                      publicSummary: '',
+                    }),
+                  }
+                : {}),
+            };
+        const voiceProfileId = speech.profileId;
         const publicChannel =
           Object.values(state.channels).find((c) => c.kind === 'public') ??
           Object.values(state.channels)[0];
@@ -1640,6 +1670,7 @@ export class AiGmToolExecutor {
             channelId,
             senderName: speakerName,
             senderActorId: npc?.actorId ?? null,
+            speech,
             body: text,
             visibility: 'party',
           },
@@ -1650,6 +1681,7 @@ export class AiGmToolExecutor {
           this.port.broadcastSignal(campaignId, {
             kind: 'tts_speak',
             speaker: speakerName,
+            speech,
             text,
             profileId: voiceProfileId,
             visibility: 'party',
@@ -1702,16 +1734,27 @@ export class AiGmToolExecutor {
           channel = { id: channelId, campaignId, name: channelName, kind: 'relic', visibility };
         }
 
-        const voiceProfileId =
-          typeof args.voiceProfileId === 'string' && args.voiceProfileId.trim()
-            ? args.voiceProfileId.trim()
-            : 'valerius-whisper';
-
+        const npc =
+          typeof args.speakerNpcId === 'string'
+            ? state.npcs[args.speakerNpcId]
+            : Object.values(state.npcs).find(
+                (n) => n.name === senderName && n.visibility === 'party',
+              );
+        const speech: Speech =
+          npc && npc.visibility === 'party'
+            ? npcSpeech(npc)
+            : {
+                profileId:
+                  (typeof args.voiceProfileId === 'string' && args.voiceProfileId.trim()) ||
+                  'valerius-whisper',
+              };
+        const voiceProfileId = speech.profileId;
         this.port.dispatchCommand(
           campaignId,
           'message.post',
           {
             messageId: makeId('msg-w'),
+            speech,
             channelId: channel.id,
             senderName,
             senderActorId: null,
@@ -1725,6 +1768,7 @@ export class AiGmToolExecutor {
           this.port.broadcastSignal(campaignId, {
             kind: 'tts_speak',
             speaker: senderName,
+            speech,
             text,
             profileId: voiceProfileId,
             visibility,
@@ -1743,6 +1787,36 @@ export class AiGmToolExecutor {
       case 'upsert_npc': {
         const id = String(args.id ?? makeId('npc'));
         const existing = state.npcs[id];
+        const profileId =
+          existing?.cast?.source === 'manual'
+            ? existing.voiceProfileId
+            : typeof args.voiceProfileId === 'string'
+              ? args.voiceProfileId
+              : (existing?.voiceProfileId ?? 'neutral-npc');
+        const base = castNpc({
+          id,
+          name: String(args.name ?? existing?.name ?? ''),
+          voiceProfileId: profileId,
+          publicSummary: String(args.publicSummary ?? existing?.publicSummary ?? ''),
+          cast: existing?.cast,
+        });
+        const cast =
+          base.source === 'manual' ||
+          (args.openaiVoice === undefined && args.actingDirection === undefined)
+            ? base
+            : VoiceCastSchema.parse({
+                voice: args.openaiVoice ?? base.voice,
+                direction: args.actingDirection ?? base.direction,
+                source: 'gm',
+              });
+        if (
+          args.actingDirection &&
+          detectPrivateLeak(cast.direction, [
+            ...extractCampaignSecretSnippets(state),
+            String(args.gmSecrets ?? ''),
+          ]).length
+        )
+          throw new Error('Use public acting directions only.');
         const attitude =
           (args.attitude as NpcAttitude | undefined) ?? existing?.attitude ?? 'indifferent';
         this.port.dispatchCommand(
@@ -1757,10 +1831,8 @@ export class AiGmToolExecutor {
               factionId: existing?.factionId ?? null,
               locationSiteId: existing?.locationSiteId ?? null,
               attitude,
-              voiceProfileId:
-                typeof args.voiceProfileId === 'string'
-                  ? args.voiceProfileId
-                  : (existing?.voiceProfileId ?? 'neutral-npc'),
+              voiceProfileId: profileId,
+              cast,
               publicSummary:
                 typeof args.publicSummary === 'string'
                   ? args.publicSummary
@@ -1768,7 +1840,7 @@ export class AiGmToolExecutor {
               gmSecrets:
                 typeof args.gmSecrets === 'string' ? args.gmSecrets : (existing?.gmSecrets ?? ''),
               history: existing?.history ?? [],
-              visibility: 'party',
+              visibility: existing?.visibility ?? 'party',
             },
           },
           'ai-npc',
@@ -1778,7 +1850,7 @@ export class AiGmToolExecutor {
           toolName: descriptor.name,
           mutatesState: true,
           summary: `Upserted NPC "${String(args.name ?? id)}" (${attitude}).`,
-          data: { id },
+          data: { id, cast },
         };
       }
 

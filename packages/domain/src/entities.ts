@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { EntityIdSchema, IsoTimestampSchema, VisibilityScopeSchema } from './ids.js';
 import { VisionModeSchema } from './scene.js';
+import { SpeechSchema, VoiceCastSchema } from './voices.js';
 
 export const ActorKindSchema = z.enum(['pc', 'companion', 'minion', 'undead', 'npc', 'monster']);
 export type ActorKind = z.infer<typeof ActorKindSchema>;
@@ -350,6 +351,7 @@ export const NpcDossierSchema = z.object({
   factionId: EntityIdSchema.nullable().default(null),
   locationSiteId: EntityIdSchema.nullable().default(null),
   attitude: NpcAttitudeSchema.default('indifferent'),
+  cast: VoiceCastSchema.optional(),
   voiceProfileId: z.string().nullable().default(null),
   publicSummary: z.string().default(''),
   gmSecrets: z.string().default(''),
@@ -461,6 +463,7 @@ export const MessageChannelSchema = z.object({
 export type MessageChannel = z.infer<typeof MessageChannelSchema>;
 
 export const ChatMessageSchema = z.object({
+  speech: SpeechSchema.optional(),
   id: EntityIdSchema,
   campaignId: EntityIdSchema,
   channelId: EntityIdSchema,

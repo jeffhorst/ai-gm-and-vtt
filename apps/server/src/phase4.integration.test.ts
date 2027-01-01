@@ -162,6 +162,55 @@ describe('Phase 4 AI GM Integration: Perception, Tools, Leak Guard, Signals, Inb
       publicSummary: 'Patrol sergeant watching the northern ford.',
     });
     expect(npcRes.ok).toBe(true);
+    const npcId = 'npc-road-warden';
+    const readNpc = () => {
+      const npc = srv.aiService.getCampaignState(campaignId).npcs[npcId];
+      if (!npc) throw new Error('Missing NPC');
+      return npc;
+    };
+    expect(readNpc().cast).toMatchObject({
+      source: 'auto',
+      direction: expect.stringContaining('commands'),
+    });
+    const direction = 'Use brisk phrases and a warm, resonant tone.';
+    await callTool('upsert_npc', {
+      id: npcId,
+      name: 'Warden Kael',
+      openaiVoice: 'verse',
+      actingDirection: direction,
+    });
+    await callTool('upsert_npc', { id: npcId, name: 'Warden Kael', attitude: 'helpful' });
+    expect(readNpc().cast).toEqual({ source: 'gm', voice: 'verse', direction });
+    await callTool('narrate_public', { speakerNpcId: npcId, text: 'Watch the river.' });
+    const posted = Object.values(srv.aiService.getCampaignState(campaignId).messages).find(
+      (m) => m.body === 'Watch the river.',
+    );
+    expect(posted?.speech).toMatchObject({ npcId, cast: readNpc().cast });
+    expect(signals).toContainEqual(
+      expect.objectContaining({ kind: 'tts_speak', speech: posted?.speech }),
+    );
+    const manual = {
+      source: 'manual',
+      voice: 'cedar',
+      direction: 'Speak in a clear, gentle tone.',
+    };
+    const save = await srv.app.inject({
+      method: 'POST',
+      url: `/api/campaigns/${campaignId}/commands`,
+      payload: {
+        opId: 'manual-voice',
+        type: 'npc.upsert',
+        payload: { npc: { ...readNpc(), cast: manual } },
+      },
+    });
+    expect(save.statusCode).toBe(200);
+    await callTool('upsert_npc', {
+      id: npcId,
+      name: 'Warden Kael',
+      openaiVoice: 'echo',
+      actingDirection: 'Speak quickly.',
+    });
+    expect(readNpc().cast).toEqual(manual);
 
     const questRes = await callTool('upsert_quest', {
       id: 'quest-ford-patrol',

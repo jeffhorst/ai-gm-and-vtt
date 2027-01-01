@@ -1,4 +1,4 @@
-import { TABLE_EVENTS, controlsActor, gearCommandPattern } from '@aigm/domain';
+import { TABLE_EVENTS, castNpc, controlsActor, gearCommandPattern } from '@aigm/domain';
 import type {
   AtlasHexSite,
   CampaignState,
@@ -364,6 +364,11 @@ export function App() {
   // Reconnect from a consistent snapshot. The history revision can decrease
   // after undo, so the socket cursor must always come from the server.
   const previewActor = perspective === 'player' ? primaryPcActor?.id : null;
+  function updateVoiceSettings(next: VoiceSettings) {
+    setVoiceSettings(next);
+    saveVoiceSettings(next);
+    ttsRef.current?.updateSettings(next);
+  }
   const onSignal = useCallback(
     (sig: LiveSignal) => {
       if (
@@ -377,7 +382,9 @@ export function App() {
         ttsRef.current?.enqueue({
           speaker: sig.speaker ?? 'GM Narrator',
           text: sig.text,
+          campaignId: activeId.current ?? undefined,
           profileId: sig.profileId ?? 'gm-narrator',
+          ...sig.speech,
         });
       } else if (sig.kind === 'roll_request' && sig.request) {
         setPendingPhysicalRoll(sig.request);
@@ -1162,6 +1169,8 @@ export function App() {
 
             {leftTab === 'npcs' && (
               <NpcDirectoryPanel
+                voiceSettings={voiceSettings}
+                onVoiceSettings={updateVoiceSettings}
                 npcs={npcsList}
                 sceneTokens={sceneTokens}
                 perspective={perspective}
@@ -1177,10 +1186,15 @@ export function App() {
                 onUpdateVoiceProfile={(npc: NpcDossier, voiceProfileId: string) =>
                   void dispatchCmd('npc.upsert', { npc: { ...npc, voiceProfileId } }, 'npc-voice')
                 }
+                onCast={(npc, cast) =>
+                  void dispatchCmd('npc.upsert', { npc: { ...npc, cast } }, 'npc-voice')
+                }
                 onSpeakSample={(npc: NpcDossier) =>
                   ttsRef.current?.enqueue({
                     speaker: npc.name,
-                    text: npc.publicSummary || `Greetings, I am ${npc.name}.`,
+                    text: 'Good evening. Come inside, there is something you should hear.',
+                    cast: castNpc(npc),
+                    preview: true,
                     profileId: npc.voiceProfileId ?? 'neutral-npc',
                   })
                 }
@@ -1597,6 +1611,7 @@ export function App() {
           <div className="min-h-0 flex-1 overflow-y-auto p-2.5">
             {rightTab === 'chat' && state && ttsRef.current && (
               <ChatVoicePanel
+                npcs={npcsList}
                 channels={channelsList}
                 activeChannelId={effectiveChannelId}
                 messages={Object.values(state.messages).sort((a, b) =>
@@ -1608,11 +1623,7 @@ export function App() {
                 onSelectChannel={setActiveChannelId}
                 onDraftChange={setChatDraft}
                 onSendMessage={handleSendMessage}
-                onUpdateVoiceSettings={(next) => {
-                  setVoiceSettings(next);
-                  saveVoiceSettings(next);
-                  ttsRef.current?.updateSettings(next);
-                }}
+                onUpdateVoiceSettings={updateVoiceSettings}
               />
             )}
 

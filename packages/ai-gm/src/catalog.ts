@@ -1,3 +1,4 @@
+import { OPENAI_VOICES } from '@aigm/domain';
 import type { AiGmToolDescriptor } from './tools.js';
 export const AI_GM_TOOL_CATALOG: readonly AiGmToolDescriptor[] = [
   // === READ & PF1E RULES ===
@@ -656,6 +657,7 @@ export const AI_GM_TOOL_CATALOG: readonly AiGmToolDescriptor[] = [
       properties: {
         actorId: { type: 'string' },
         senderName: { type: 'string' },
+        speakerNpcId: { type: 'string' },
         text: { type: 'string' },
         channelName: { type: 'string' },
         voiceProfileId: { type: 'string' },
@@ -679,6 +681,17 @@ export const AI_GM_TOOL_CATALOG: readonly AiGmToolDescriptor[] = [
           enum: ['hostile', 'unfriendly', 'indifferent', 'friendly', 'helpful'],
         },
         voiceProfileId: { type: 'string' },
+        openaiVoice: {
+          type: 'string',
+          enum: [...OPENAI_VOICES],
+          description: 'Choose a distinct voice on first meeting. Preserve existing assignments.',
+        },
+        actingDirection: {
+          type: 'string',
+          maxLength: 450,
+          description:
+            'Public delivery notes only. Describe tone, pace, accent and expression without secrets.',
+        },
         publicSummary: { type: 'string' },
         gmSecrets: { type: 'string' },
       },

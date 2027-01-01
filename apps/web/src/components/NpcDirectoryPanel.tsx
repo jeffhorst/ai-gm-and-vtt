@@ -1,9 +1,20 @@
-import type { NpcAttitude, NpcDossier, Token } from '@aigm/domain';
+import {
+  type NpcAttitude,
+  type NpcDossier,
+  type Token,
+  type VoiceCast,
+  castNpc,
+} from '@aigm/domain';
 import { useMemo, useState } from 'react';
+import { type VoiceSettings, localVoiceKey } from '../lib/voice.js';
 import { DEFAULT_VOICE_PROFILES } from '../lib/voice.js';
+import { VoicePicker } from './VoicePicker.js';
 import { attentionClasses, inputSurface } from './panel-styles.js';
 
 interface NpcDirectoryPanelProps {
+  readonly voiceSettings: VoiceSettings;
+  readonly onVoiceSettings: (v: VoiceSettings) => void;
+  readonly onCast: (npc: NpcDossier, cast: VoiceCast | undefined) => void;
   readonly npcs: readonly NpcDossier[];
   readonly sceneTokens: readonly Token[];
   readonly perspective: 'gm' | 'player';
@@ -153,32 +164,34 @@ export function NpcDirectoryPanel(props: NpcDirectoryPanelProps) {
               </select>
             </div>
 
-            {/* Voice Profile Selector + Speak Sample */}
-            <div className="flex items-center gap-1.5 text-[10px]">
-              <span className="text-slate-400">Voice:</span>
-              <select
-                aria-label={`Voice profile for ${npc.name}`}
-                value={npc.voiceProfileId ?? 'neutral-npc'}
-                disabled={perspective === 'player'}
-                onChange={(e) => onUpdateVoiceProfile(npc, e.target.value)}
-                className="flex-1 rounded border border-slate-800 bg-slate-950 px-1.5 py-0.5 text-slate-200"
-              >
-                {DEFAULT_VOICE_PROFILES.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.label}
-                  </option>
-                ))}
-              </select>
-              <button
-                type="button"
-                onClick={() => onSpeakSample(npc)}
-                className="rounded bg-slate-800 px-2 py-0.5 text-amber-200 hover:bg-slate-700"
-                title="Preview NPC TTS voice"
-              >
-                🔊 Speak
-              </button>
-            </div>
-
+            {props.voiceSettings.ttsProvider === 'openai' ? (
+              <NpcVoice npc={npc} panel={props} />
+            ) : (
+              <div className="flex items-center gap-1.5 text-[10px]">
+                <span className="text-slate-400">Voice:</span>
+                <select
+                  aria-label={`Voice profile for ${npc.name}`}
+                  value={npc.voiceProfileId ?? 'neutral-npc'}
+                  disabled={perspective === 'player'}
+                  onChange={(e) => onUpdateVoiceProfile(npc, e.target.value)}
+                  className="flex-1 rounded border border-slate-800 bg-slate-950 px-1.5 py-0.5 text-slate-200"
+                >
+                  {DEFAULT_VOICE_PROFILES.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.label}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  onClick={() => onSpeakSample(npc)}
+                  className="rounded bg-slate-800 px-2 py-0.5 text-amber-200 hover:bg-slate-700"
+                  title="Preview NPC TTS voice"
+                >
+                  🔊 Speak
+                </button>
+              </div>
+            )}
             {/* GM Secrets (auto-stripped by server in Player View) */}
             {perspective === 'gm' && npc.gmSecrets && (
               <div className="rounded border border-rose-900/60 bg-rose-950/25 px-2 py-1 text-[10px] text-rose-200">
@@ -238,6 +251,50 @@ export function NpcDirectoryPanel(props: NpcDirectoryPanelProps) {
           </div>
         );
       })}
+    </div>
+  );
+}
+
+function NpcVoice({ npc, panel }: { npc: NpcDossier; panel: NpcDirectoryPanelProps }) {
+  const key = localVoiceKey(npc.campaignId, npc.id);
+  const local = panel.voiceSettings.casts[key];
+  const gm = panel.perspective === 'gm';
+  const value = local ?? castNpc(npc);
+  function update(cast?: VoiceCast) {
+    if (gm && !local) {
+      panel.onCast(npc, cast);
+      return;
+    }
+    const casts = { ...panel.voiceSettings.casts };
+    if (cast) casts[key] = cast;
+    else delete casts[key];
+    panel.onVoiceSettings({ ...panel.voiceSettings, casts });
+  }
+  return (
+    <div className="grid gap-1">
+      <VoicePicker
+        title="OpenAI"
+        key={key + JSON.stringify(value)}
+        value={value}
+        scope={
+          local
+            ? 'Personal'
+            : value.source === 'manual'
+              ? 'Campaign'
+              : value.source === 'gm'
+                ? 'AI GM'
+                : 'Automatic'
+        }
+        disabled={!panel.voiceSettings.ttsEnabled}
+        preview={(cast) => panel.onSpeakSample({ ...npc, cast })}
+        save={update}
+        reset={local || (gm && value.source !== 'auto') ? () => update() : undefined}
+      />
+      <span className="text-[10px] text-slate-400">
+        {gm && !local
+          ? 'Shared with players. Keep directions spoiler-free.'
+          : 'Changes apply only in this browser.'}
+      </span>
     </div>
   );
 }

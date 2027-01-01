@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { OPENAI_VOICES } from '@aigm/domain';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 
@@ -56,6 +57,7 @@ const SpeakRequestSchema = z.object({
   text: z.string().trim().min(1).max(2400),
   profileId: z.string().trim().max(64).default('gm-narrator'),
   provider: z.enum(['gemini', 'openai']).default('gemini'),
+  actingDirection: z.string().trim().min(1).max(450).optional(),
   voiceOverride: z.string().trim().max(64).optional(),
 });
 
@@ -259,8 +261,12 @@ export function registerTtsRoutes(app: FastifyInstance): void {
       parsed.data.voiceOverride ||
       (provider === 'gemini' ? preset.geminiVoice : preset.openaiVoice);
 
+    if (provider === 'openai' && !OPENAI_VOICES.some((v) => v === voiceName))
+      return reply.code(400).send({ error: 'Unknown OpenAI voice.' });
+    const direction =
+      provider === 'openai' ? (parsed.data.actingDirection ?? preset.direction) : preset.direction;
     const cacheKey = createHash('sha256')
-      .update(`${provider}|${voiceName}|${preset.direction}|${cleanText}`)
+      .update(JSON.stringify([provider, voiceName, direction, cleanText]))
       .digest('hex');
 
     const cached = cacheGet(cacheKey);
@@ -300,7 +306,7 @@ export function registerTtsRoutes(app: FastifyInstance): void {
           apiKey,
           text: cleanText,
           voiceName,
-          direction: preset.direction,
+          direction,
           signal,
         });
       }

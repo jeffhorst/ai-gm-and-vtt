@@ -139,6 +139,7 @@ export interface LiveSceneSnapshot {
     readonly name: string;
     readonly attitude: string;
     readonly voiceProfileId: string | null;
+    readonly cast?: import('@aigm/domain').VoiceCast;
     readonly inScene: boolean;
     readonly publicSummary: string;
     readonly gmSecrets?: string;
@@ -457,6 +458,7 @@ export function buildLiveSceneSnapshot(params: {
       name: n.name,
       attitude: n.attitude,
       voiceProfileId: n.voiceProfileId,
+      cast: n.cast,
       inScene: Boolean(n.actorId && sceneActorIds.has(n.actorId)),
       publicSummary: n.publicSummary,
       ...(includeGmSecrets && n.gmSecrets ? { gmSecrets: n.gmSecrets } : {}),

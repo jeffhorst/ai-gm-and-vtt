@@ -39,6 +39,7 @@ import {
 } from './scene.js';
 import type { CampaignState } from './state.js';
 import { canViewerSee, controlsActor, intersectScope } from './visibility.js';
+import { SpeechSchema, castNpc } from './voices.js';
 
 export const CommandPayloadSchemas = {
   'module.import': ModuleImportSchema,
@@ -221,6 +222,7 @@ export const CommandPayloadSchemas = {
     channel: MessageChannelSchema,
   }),
   'message.post': z.object({
+    speech: SpeechSchema.optional(),
     messageId: EntityIdSchema,
     channelId: EntityIdSchema,
     senderName: z.string().min(1),
@@ -1088,7 +1090,7 @@ export function applyCommandToState(params: {
 
     case 'npc.upsert': {
       const { npc } = CommandPayloadSchemas['npc.upsert'].parse(command.payload);
-      nextState.npcs[npc.id] = npc;
+      nextState.npcs[npc.id] = { ...npc, cast: castNpc(npc) };
       visibility = npc.visibility;
       uiAttention = {
         domains: ['npcs'],
@@ -1290,6 +1292,7 @@ export function applyCommandToState(params: {
     case 'message.post': {
       const {
         messageId,
+        speech,
         channelId,
         senderName,
         senderActorId,
@@ -1301,6 +1304,7 @@ export function applyCommandToState(params: {
       const effectiveVis = intersectScope(channel.visibility, msgVis ?? 'party');
       nextState.messages[messageId] = {
         id: messageId,
+        ...(speech && command.issuedBy.role === 'gm' ? { speech } : {}),
         campaignId: nextState.campaign.id,
         channelId,
         senderName,

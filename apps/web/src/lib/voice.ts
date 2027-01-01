@@ -1,3 +1,4 @@
+import { type Speech, type VoiceCast, VoiceCastSchema } from '@aigm/domain';
 export interface VoiceProfile {
   readonly id: string;
   readonly label: string;
@@ -72,14 +73,25 @@ export const DEFAULT_VOICE_PROFILES: readonly VoiceProfile[] = [
   },
 ];
 
-export interface TtsQueueItem {
+export interface TtsQueueItem extends Speech {
+  readonly campaignId?: string;
+  readonly preview?: boolean;
   readonly id: string;
   readonly speaker: string;
   readonly text: string;
-  readonly profileId: string;
 }
 
+export function localVoiceKey(campaignId: string, npcId: string) {
+  return JSON.stringify([campaignId, npcId]);
+}
+export function resolveCast(item: Omit<TtsQueueItem, 'id'>, settings: VoiceSettings) {
+  if (item.preview) return item.cast;
+  const key =
+    item.npcId && item.campaignId ? localVoiceKey(item.campaignId, item.npcId) : item.profileId;
+  return settings.casts[key] ?? item.cast;
+}
 export interface VoiceSettings {
+  readonly casts: Record<string, VoiceCast>;
   readonly ttsEnabled: boolean;
   readonly autoSpeakNarration: boolean;
   readonly ttsSpeed: number;
@@ -90,6 +102,7 @@ export interface VoiceSettings {
 }
 
 export const DEFAULT_VOICE_SETTINGS: VoiceSettings = {
+  casts: {},
   ttsEnabled: true,
   autoSpeakNarration: false,
   ttsSpeed: 1.0,
@@ -117,6 +130,9 @@ export function loadVoiceSettings(): VoiceSettings {
     if (!raw) return DEFAULT_VOICE_SETTINGS;
     const parsed = JSON.parse(raw) as Partial<VoiceSettings>;
     return {
+      casts: Object.fromEntries(
+        Object.entries(parsed.casts ?? {}).filter(([, v]) => VoiceCastSchema.safeParse(v).success),
+      ),
       ttsEnabled:
         typeof parsed.ttsEnabled === 'boolean'
           ? parsed.ttsEnabled
@@ -424,6 +440,7 @@ export class VoiceTtsController {
     this.notify();
 
     try {
+      const cast = provider === 'openai' ? resolveCast(item, this.settings) : undefined;
       const res = await fetch('/api/tts/speak', {
         method: 'POST',
         signal: abort.signal,
@@ -431,6 +448,8 @@ export class VoiceTtsController {
         body: JSON.stringify({
           text: item.text,
           profileId: item.profileId,
+          voiceOverride: cast?.voice,
+          actingDirection: cast?.direction,
           provider,
         }),
       });

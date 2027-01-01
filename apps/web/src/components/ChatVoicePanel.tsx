@@ -1,4 +1,10 @@
-import type { ChatMessage, MessageChannel } from '@aigm/domain';
+import {
+  type ChatMessage,
+  type MessageChannel,
+  type NpcDossier,
+  type VoiceCast,
+  npcSpeech,
+} from '@aigm/domain';
 import { useEffect, useRef, useState } from 'react';
 import { vttApi } from '../lib/api.js';
 import {
@@ -8,9 +14,11 @@ import {
   isSttSupported,
   startBrowserStt,
 } from '../lib/voice.js';
+import { VoicePicker } from './VoicePicker.js';
 import { inputSurface } from './panel-styles.js';
 
 interface ChatVoicePanelProps {
+  readonly npcs: readonly NpcDossier[];
   readonly channels: readonly MessageChannel[];
   readonly activeChannelId: string;
   readonly messages: readonly ChatMessage[];
@@ -124,6 +132,40 @@ export function ChatVoicePanel(props: ChatVoicePanelProps) {
     onDraftChange('');
   };
 
+  const roles: [string, string, VoiceCast, string][] = [
+    [
+      'gm-narrator',
+      'Narrator',
+      {
+        voice: 'onyx',
+        direction:
+          'Narrate in a rich, measured, atmospheric dark-fantasy audiobook voice with clear diction and subtle dramatic pacing',
+        source: 'auto',
+      },
+      'Cold mist coils around the gates. Somewhere beyond the ridge, a lantern swings.',
+    ],
+    [
+      'neutral-npc',
+      'Unassigned dialogue',
+      {
+        voice: 'alloy',
+        direction: 'Speak naturally and expressively as a character in a fantasy world',
+        source: 'auto',
+      },
+      'The last ferry leaves at dusk. Have you got a ticket?',
+    ],
+    [
+      'valerius-whisper',
+      'Valerius',
+      {
+        voice: 'ash',
+        direction:
+          'Speak in a cold, aristocratic, eerily intimate telepathic whisper with refined condescension',
+        source: 'auto',
+      },
+      'Patience, Dexter. We have all the time in the world.',
+    ],
+  ];
   const activeChannel = channels.find((c) => c.id === activeChannelId) ?? channels[0] ?? null;
 
   return (
@@ -246,7 +288,7 @@ export function ChatVoicePanel(props: ChatVoicePanelProps) {
         {sttError && <div className="mt-1 text-[10px] text-rose-300">{sttError}</div>}
 
         {showVoiceConfig && (
-          <div className="mt-2 flex flex-col gap-2 border-t border-slate-800 pt-2 text-[10px]">
+          <div className="mt-2 flex max-h-[48vh] flex-col gap-2 overflow-y-auto border-t border-slate-800 pt-2 text-[10px]">
             <div className="grid grid-cols-2 gap-1.5">
               <label className="flex flex-col gap-0.5 text-slate-400">
                 STT Mode
@@ -287,6 +329,43 @@ export function ChatVoicePanel(props: ChatVoicePanelProps) {
                 </select>
               </label>
 
+              {voiceSettings.ttsProvider === 'openai' && (
+                <div className="col-span-2 grid gap-1">
+                  <span className="text-slate-400">
+                    AI voices · Saved on this browser. Edit individual speakers in NPCs.
+                  </span>
+                  {roles.map(([id, title, base, text]) => {
+                    const value = voiceSettings.casts[id] ?? base;
+                    return (
+                      <VoicePicker
+                        title={title}
+                        key={id + JSON.stringify(value)}
+                        value={value}
+                        scope={voiceSettings.casts[id] ? 'Custom' : 'Default'}
+                        disabled={!voiceSettings.ttsEnabled}
+                        preview={(cast) =>
+                          tts.enqueue({ speaker: title, profileId: id, cast, preview: true, text })
+                        }
+                        save={(cast) =>
+                          onUpdateVoiceSettings({
+                            ...voiceSettings,
+                            casts: { ...voiceSettings.casts, [id]: cast },
+                          })
+                        }
+                        reset={
+                          voiceSettings.casts[id]
+                            ? () => {
+                                const casts = { ...voiceSettings.casts };
+                                delete casts[id];
+                                onUpdateVoiceSettings({ ...voiceSettings, casts });
+                              }
+                            : undefined
+                        }
+                      />
+                    );
+                  })}
+                </div>
+              )}
               {voiceSettings.ttsProvider === 'browser' && (
                 <label className="col-span-2 flex flex-col gap-0.5 text-slate-400">
                   Browser Narrator Voice
@@ -402,6 +481,10 @@ export function ChatVoicePanel(props: ChatVoicePanelProps) {
         ) : (
           channelMessages.map((msg) => {
             const isRelic = activeChannel?.kind === 'relic';
+            const legacyNpc =
+              !msg.speech && !isRelic
+                ? props.npcs.find((n) => n.name === msg.senderName)
+                : undefined;
             const isRoll = msg.id.startsWith('roll-') && activeChannel?.kind === 'public';
             return (
               <div
@@ -427,7 +510,11 @@ export function ChatVoicePanel(props: ChatVoicePanelProps) {
                       tts.enqueue({
                         speaker: msg.senderName,
                         text: msg.body,
-                        profileId: isRelic ? 'valerius-whisper' : 'gm-narrator',
+                        campaignId: msg.campaignId,
+                        ...(msg.speech ??
+                          (legacyNpc
+                            ? npcSpeech(legacyNpc)
+                            : { profileId: isRelic ? 'valerius-whisper' : 'gm-narrator' })),
                       })
                     }
                     className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-300 hover:bg-slate-700"

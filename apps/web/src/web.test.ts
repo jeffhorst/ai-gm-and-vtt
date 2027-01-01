@@ -1,8 +1,36 @@
 import { describe, expect, it } from 'vitest';
 import { detectSquareGridFromImageData } from './lib/grid-detect.js';
-import { DEFAULT_VOICE_PROFILES, DEFAULT_VOICE_SETTINGS, VoiceTtsController } from './lib/voice.js';
+import {
+  DEFAULT_VOICE_PROFILES,
+  DEFAULT_VOICE_SETTINGS,
+  VoiceTtsController,
+  localVoiceKey,
+  resolveCast,
+} from './lib/voice.js';
 
 describe('@aigm/web Phase 3 utilities', () => {
+  it('keeps personal voice overrides scoped to their campaign and previews unsaved choices', () => {
+    const cast = { voice: 'nova', source: 'gm', direction: 'Use a gentle tone.' } as const;
+    const custom = { ...cast, voice: 'echo', source: 'manual' } as const;
+    const settings = {
+      ...DEFAULT_VOICE_SETTINGS,
+      casts: { [localVoiceKey('one', 'guide')]: custom, 'gm-narrator': custom },
+    };
+    const item = {
+      speaker: 'Guide',
+      profileId: 'neutral-npc',
+      text: 'Follow me.',
+      campaignId: 'one',
+      npcId: 'guide',
+      cast,
+    };
+    expect(resolveCast(item, settings)).toEqual(custom);
+    expect(resolveCast({ ...item, campaignId: 'two' }, settings)).toEqual(cast);
+    expect(resolveCast({ ...item, preview: true }, settings)).toEqual(cast);
+    expect(
+      resolveCast({ speaker: 'GM', profileId: 'gm-narrator', text: 'Dusk.' }, settings),
+    ).toEqual(custom);
+  });
   it('auto-detects exact square grid cell size and phase offset from synthetic gridded map pixels', () => {
     const width = 420;
     const height = 420;

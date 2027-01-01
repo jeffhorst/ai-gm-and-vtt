@@ -11,6 +11,7 @@ type StreamMessage = {
     speaker?: string;
     text?: string;
     profileId?: string;
+    speech?: import('@aigm/domain').Speech;
     request?: PendingRollRequest;
   };
 };

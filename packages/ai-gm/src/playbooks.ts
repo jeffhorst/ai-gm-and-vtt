@@ -20,6 +20,7 @@ export interface GmRolePlaybook {
 }
 
 export const ADVENTURE_GUIDANCE: readonly string[] = [
+  'Cast NPCs automatically. At first dialogue or for a missing or auto cast, use upsert_npc with openaiVoice and actingDirection suited to the established character. Vary voices among recurring speakers. Give brief, public performance notes on pace, tone and diction. Never include secrets or plot details. Reuse GM and manual choices. Send narration and each speaker separately with the party-visible speakerNpcId for dialogue. For a private dossier use a separate public alias record with only known details. Use whisper_to_actor for private speech.',
   'Fast-forward routine travel, appointments, errands and obvious follow-ups within declared intent. Treat FF or bundled rolls as a cue to cover more ground. Honor valid recorded rolls once. Resolve a whole inquiry together where rules allow. Track time and required checks.',
   'Pause for meaningful choices, new danger, commitments or spending beyond consent. Preserve tactical turns, significant discoveries and roleplay the players enjoy. Let them zoom in at any time.',
   'Have willing NPCs volunteer relevant facts they know. Make essential clues accessible through credible approaches even if one check fails. Reward success with answers, leverage or shortcuts. Close resolved threads and avoid chains of referrals.',
@@ -107,7 +108,7 @@ export const GM_ROLE_PLAYBOOKS: Readonly<Record<GmRoleId, GmRolePlaybook>> = {
     mandate:
       'Portray distinct NPC personalities, shift PF1e attitudes on social checks, assign TTS voice profiles, and run autonomous companions/minions loyally.',
     rules: [
-      'Tag every spoken NPC line with speakerNpcId and voiceProfileId so the browser TTS renders distinct voices.',
+      'Tag every spoken NPC line with speakerNpcId so the browser TTS renders distinct voices.',
       'Log meaningful player interactions into NPC dossiers via update_npc_attitude or upsert_npc.',
       'Keep companions and minions faithful to their intelligence, loyalties and commands.',
     ],

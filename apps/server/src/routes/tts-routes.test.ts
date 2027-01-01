@@ -33,3 +33,42 @@ it('distinguishes a configured key from exhausted credits without exposing provi
     await app.close();
   }
 });
+
+it('forwards voice and direction, separating cache entries for different performances', async () => {
+  const app = Fastify();
+  try {
+    vi.stubEnv('OPENAI_API_KEY', 'test-key');
+    const speak = vi.fn(async () => new Response('sample'));
+    vi.stubGlobal('fetch', speak);
+    registerTtsRoutes(app);
+    const request = (voiceOverride: string, actingDirection: string) =>
+      app.inject({
+        method: 'POST',
+        url: '/api/tts/speak',
+        payload: {
+          text: 'Our boat leaves soon.',
+          provider: 'openai',
+          voiceOverride,
+          actingDirection,
+        },
+      });
+    expect((await request('cedar', 'Whisper')).statusCode).toBe(200);
+    expect(speak).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({ body: expect.stringContaining('"instructions":"Whisper"') }),
+    );
+    expect(speak).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({ body: expect.stringContaining('"voice":"cedar"') }),
+    );
+    expect((await request('cedar', 'Whisper')).headers['x-tts-cache']).toBe('hit');
+    await request('cedar', 'Shout');
+    await request('nova', 'Shout');
+    expect((await request('invalid', 'Shout')).statusCode).toBe(400);
+    expect(speak).toHaveBeenCalledTimes(3);
+  } finally {
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+    await app.close();
+  }
+});
