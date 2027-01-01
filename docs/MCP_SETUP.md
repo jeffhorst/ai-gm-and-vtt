@@ -91,6 +91,14 @@ Session Protocol:
 3. Use `request_player_roll` when a player roll is still needed so the player can choose Digital Dice or Physical Die-Face entry.
 4. Use `upsert_npc` to assign openaiVoice and public actingDirection when a speaker is new or has an automatic fallback. Preserve saved manual choices. Send narration and each NPC line separately via `narrate_public` with the public speakerNpcId for dialogue. Use `focus_camera` / `ping_square` to direct table attention, and `whisper_to_actor` (with `voiceProfileId: "valerius-whisper"`) for Lord Valerius Nightshade's private *Pale Signet* telepathy.
 5. Never leak `gm_only` secrets into public narration — `narrate_public` enforces `detectPrivateLeak` automatically.
-6. Follow the shared adventure guidance and campaign standing instructions. Fast-forward routine tasks, keep setbacks proportionate and check advancement on resume, after breakthroughs and at session close.
-7. At the next meaningful decision, call `wait_for_player_action` (or wait for the player's next message) to receive live voice/chat/map turns from the browser VTT.
+6. In every campaign, summarize routine follow-ups within player intent. Let NPCs finish delegated work offscreen. Pause for consequential choices, risks, commitments or unapproved expenses. Keep setbacks proportionate.
+7. Reward significant combat and noncombat successes promptly with useful treasure or lasting benefits. Review rewards and advancement on resume, after breakthroughs and at session close. Separate earned treasure from starting gear, wages and levels. Check existing awards and unclaimed loot before filling gaps.
+8. Check the GM snapshot's wealthByLevel for every PC. Close gaps through upcoming adventures, taking account of unclaimed loot. Recalculate after claims and level changes.
+9. At the next meaningful decision, call `wait_for_player_action` (or wait for the player's next message) to receive live voice/chat/map turns from the browser VTT.
 ```
+
+### Wealth tracking
+
+The GM snapshot uses the [PF1e wealth table](https://legacy.aonprd.com/coreRuleBook/gamemastering.html) for levels 2–20. The house rule excludes opening cash and item quantities. Finish character imports and starting inventory setup before the first roll, combat, spell expenditure, gear transaction or loot event. Older saves use the snapshot before that event when available. An older restored save without opening history requires manual review.
+
+Earned wealth uses current coin balances less opening money plus listed values of acquired items, including directly owned followers' holdings. Shared balances are divided evenly for planning only. Unclaimed party drops are shown separately. Review unpriced property, depleted charges and sales of starting gear manually. The tracker never awards or moves assets.

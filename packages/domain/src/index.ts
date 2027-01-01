@@ -6,6 +6,7 @@ export * from './entities.js';
 export * from './features.js';
 export * from './events.js';
 export * from './state.js';
+export * from './wealth.js';
 export * from './visibility.js';
 export * from './transitions.js';
 export { gearCommandPattern } from './gear.js';

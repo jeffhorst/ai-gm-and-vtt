@@ -39,6 +39,15 @@ export type CampaignMeta = z.infer<typeof CampaignMetaSchema>;
 
 export const CampaignStateSchema = z.object({
   campaign: CampaignMetaSchema,
+  // GM-only opening balances, retained across saves, undo and campaign exports.
+  wealthBaseline: z
+    .object({
+      coinsCp: z.record(EntityIdSchema, z.number().int()).default({}),
+      quantities: z.record(EntityIdSchema, z.number().int()).default({}),
+      treasuryCp: z.number().int().optional(),
+      needsReview: z.boolean().optional(),
+    })
+    .optional(),
   modules: z.record(EntityIdSchema, ModuleRecordSchema).default({}),
   scenes: z.record(EntityIdSchema, Scene2DSchema).default({}),
   maps: z.record(EntityIdSchema, MapAssetSchema).default({}),
@@ -74,6 +83,7 @@ export function createEmptyCampaignState(params: {
   nowIso: string;
 }): CampaignState {
   return CampaignStateSchema.parse({
+    wealthBaseline: {},
     campaign: {
       id: params.id,
       name: params.name,

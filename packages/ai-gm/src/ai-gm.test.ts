@@ -43,6 +43,8 @@ describe('@aigm/ai-gm Phase 4 playbooks, catalog & leak guard', () => {
       const prompt = buildSystemPromptForRole(role.id);
       for (const rule of ADVENTURE_GUIDANCE) expect(prompt).toContain(rule);
       expect(prompt).toContain('Fast-forward routine');
+      expect(prompt).toContain('let NPCs finish their own work offscreen');
+      expect(prompt).toContain('tangible rewards for significant combat and noncombat successes');
       expect(prompt).toContain('Never pile on penalties');
       expect(prompt).toContain('Review advancement');
       expect(prompt).not.toContain('Dexter');
@@ -56,6 +58,11 @@ describe('@aigm/ai-gm Phase 4 playbooks, catalog & leak guard', () => {
   it('combines shared guidance and private campaign reminders only for the GM', () => {
     const nowIso = '2026-01-01T00:00:00Z';
     const state = createEmptyCampaignState({ id: 'other', name: 'Other', nowIso });
+    const guidance = buildLiveSceneSnapshot({ state }).standingInstructions?.join(' ');
+    expect(guidance).toContain('Summarize routine steps in one pass');
+    expect(guidance).toContain('Deliver earned rewards promptly without another errand');
+    expect(guidance).toContain('separately from starting gear, routine wages and level gains');
+    expect(guidance).toContain('including unclaimed loot');
     for (const visibility of ['gm_only', 'party']) {
       state.journals[visibility] = JournalEntrySchema.parse({
         id: visibility,

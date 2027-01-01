@@ -14,6 +14,7 @@ import {
   resolvePf1eLightAtPoint,
 } from '@aigm/rules-pf1e';
 import { ADVENTURE_GUIDANCE } from './playbooks.js';
+import { wealthByLevel } from './wealth.js';
 
 export interface PlayerActionItem {
   readonly id: string;
@@ -181,6 +182,7 @@ export interface LiveSceneSnapshot {
   readonly pendingPlayerActions: readonly PlayerActionItem[];
   readonly pendingRollRequests: readonly PendingRollRequest[];
   readonly standingInstructions?: string[];
+  readonly wealthByLevel?: ReturnType<typeof wealthByLevel>;
   readonly recentMessages: ReadonlyArray<{
     readonly channelId: string;
     readonly senderName: string;
@@ -506,6 +508,7 @@ export function buildLiveSceneSnapshot(params: {
     pendingRollRequests,
     ...(includeGmSecrets
       ? {
+          wealthByLevel: wealthByLevel(state),
           standingInstructions: [
             ...ADVENTURE_GUIDANCE,
             ...Object.values(state.journals)

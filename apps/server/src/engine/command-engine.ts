@@ -10,9 +10,11 @@ import {
   ModulePackageSchema,
   type ViewerContext,
   applyCommandToState,
+  captureOpeningWealth,
   createEmptyCampaignState,
   projectCampaignForViewer,
   projectEventForViewer,
+  wealthTriggers,
 } from '@aigm/domain';
 import type { PorImportBundle } from '@aigm/rules-pf1e/por';
 import type { CampaignDbHandle } from '../db/sqlite.js';
@@ -358,10 +360,31 @@ export class CommandEngine {
       );
     }
 
-    return {
-      state: CampaignStateSchema.parse(JSON.parse(snap.state_json)),
-      cursorIndex: camp.cursor_index,
-    };
+    const state = CampaignStateSchema.parse(JSON.parse(snap.state_json));
+    if (!state.wealthBaseline) {
+      // Older saves have no opening balances. Only use the active undo branch.
+      const openings = this.handle.sqlite.prepare(`
+        SELECT prior.state_json FROM snapshots s
+        JOIN domain_events e ON e.campaign_id=s.campaign_id AND e.seq=s.seq
+        JOIN snapshots prior ON prior.campaign_id=s.campaign_id AND prior.history_index=s.history_index-1
+        WHERE s.campaign_id=? AND s.history_index<=? AND e.type IN (SELECT value FROM json_each(?))
+        ORDER BY s.history_index`);
+      const pcs = Object.values(state.actors).filter((a) => a.kind === 'pc');
+      state.wealthBaseline = { coinsCp: {}, quantities: {} };
+      for (const row of openings.iterate(
+        campaignId,
+        camp.cursor_index,
+        JSON.stringify(wealthTriggers),
+      ) as Iterable<{ state_json: string }>) {
+        captureOpeningWealth(state, CampaignStateSchema.parse(JSON.parse(row.state_json)));
+        if (pcs.every((a) => state.wealthBaseline?.coinsCp[a.id] !== undefined)) break;
+      }
+      const initial = this.handle.sqlite
+        .prepare('SELECT seq FROM snapshots WHERE campaign_id=? AND history_index=0')
+        .get(campaignId) as { seq: number } | undefined;
+      if (initial?.seq) state.wealthBaseline.needsReview = true;
+    }
+    return { state, cursorIndex: camp.cursor_index };
   }
 
   private getNextSeq(campaignId: string): number {

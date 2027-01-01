@@ -40,6 +40,7 @@ import {
 import type { CampaignState } from './state.js';
 import { canViewerSee, controlsActor, intersectScope } from './visibility.js';
 import { SpeechSchema, castNpc } from './voices.js';
+import { captureOpeningWealth, wealthTriggers } from './wealth.js';
 
 export const CommandPayloadSchemas = {
   'module.import': ModuleImportSchema,
@@ -414,6 +415,7 @@ export function applyCommandToState(params: {
   }
 
   const nextState: CampaignState = structuredClone(state);
+  if (wealthTriggers.includes(command.type)) captureOpeningWealth(nextState);
   nextState.campaign.revision += 1;
   nextState.campaign.updatedAt = nowIso;
 
@@ -1481,6 +1483,13 @@ export function applyCommandToState(params: {
     occurredAt: nowIso,
   };
 
+  // Consumed starting units cannot exempt later purchases added to the same stack.
+  const excluded = nextState.wealthBaseline?.quantities;
+  if (excluded && (command.type.startsWith('inventory.') || command.type === 'loot.claim_item')) {
+    for (const [id, count] of Object.entries(excluded)) {
+      excluded[id] = Math.min(count, nextState.items[id]?.quantity ?? 0);
+    }
+  }
   return { nextState, event };
 }
 
