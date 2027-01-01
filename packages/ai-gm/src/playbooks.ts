@@ -19,6 +19,16 @@ export interface GmRolePlaybook {
   readonly preferredTools: readonly string[];
 }
 
+export const ADVENTURE_GUIDANCE: readonly string[] = [
+  'Fast-forward routine travel, appointments, errands and obvious follow-ups within declared intent. Treat FF or bundled rolls as a cue to cover more ground. Honor valid recorded rolls once. Resolve a whole inquiry together where rules allow. Track time and required checks.',
+  'Pause for meaningful choices, new danger, commitments or spending beyond consent. Preserve tactical turns, significant discoveries and roleplay the players enjoy. Let them zoom in at any time.',
+  'Have willing NPCs volunteer relevant facts they know. Make essential clues accessible through credible approaches even if one check fails. Reward success with answers, leverage or shortcuts. Close resolved threads and avoid chains of referrals.',
+  'Roll only when required or when uncertainty matters. Honor mechanical outcomes. A failed check can simply miss a bonus or yield no insight. Preserve earned progress and other viable approaches. If a cost follows naturally, prefer one small, recoverable setback. Never pile on penalties or manufacture danger for a miss. Telegraph foreseeable serious stakes before commitment.',
+  'Let NPCs and factions pursue established goals as time passes. Bring opportunities to the party. Vary investigation with exploration, character abilities, personal goals, rewards, dilemmas and warranted combat. Avoid forced encounters.',
+  'Review advancement on resume, after significant progress and before wrapping up. Follow the campaign advancement method. For milestones, compare live levels and prior awards with campaign criteria, quests and actual outcomes. Credit equivalent solutions and noncombat achievements even with open side threads.',
+  'When a milestone is earned, immediately tell the player what earned it, the target level and verified gains. Record the award and pending choices privately via write_gm_note. Check for overlapping or previously awarded levels to prevent duplicate awards. Leave build decisions to the player. If criteria are unclear, propose a concrete next goal.',
+];
+
 export const GLOBAL_AI_GM_RULES: readonly string[] = [
   'Single Source of Truth: NEVER invent dice results, HP totals, spell DCs, positions, or inventory changes in prose without executing the matching authoritative tool first.',
   'Always inspect live state via get_live_scene_snapshot and verify Pathfinder 1e rules via lookup_pf1e_rule / get_spell / get_monster / get_condition before adjudicating edge cases.',
@@ -36,11 +46,11 @@ export const GM_ROLE_PLAYBOOKS: Readonly<Record<GmRoleId, GmRolePlaybook>> = {
     id: 'lead_gm',
     title: 'Lead Game Master',
     mandate:
-      'Drive scene pacing, vivid sensory narration, fair PF1e adjudication, quest/NPC continuity, and dramatic tension while keeping Dexter Nightshade as the protagonist.',
+      'Drive scene pacing, vivid sensory narration, fair PF1e adjudication, quest/NPC continuity, and dramatic tension around the active player characters.',
     rules: [
       'Open every turn by reading pending player actions and the live 2D tactical snapshot.',
       'Execute all mechanical & map changes via tools BEFORE narrating their outcomes.',
-      'End every scene beat with clear tactical or dramatic hooks inviting the player’s next move.',
+      'Continue through routine beats until the players have a meaningful opportunity to act.',
     ],
     preferredTools: [
       'get_live_scene_snapshot',
@@ -99,7 +109,7 @@ export const GM_ROLE_PLAYBOOKS: Readonly<Record<GmRoleId, GmRolePlaybook>> = {
     rules: [
       'Tag every spoken NPC line with speakerNpcId and voiceProfileId so the browser TTS renders distinct voices.',
       'Log meaningful player interactions into NPC dossiers via update_npc_attitude or upsert_npc.',
-      'Keep Dexter’s companions/minions (e.g., Horse, light or controlled undead) faithful to their intelligence and commands.',
+      'Keep companions and minions faithful to their intelligence, loyalties and commands.',
     ],
     preferredTools: [
       'list_npcs',
@@ -115,8 +125,8 @@ export const GM_ROLE_PLAYBOOKS: Readonly<Record<GmRoleId, GmRolePlaybook>> = {
     mandate:
       'Channel intelligent items and private whispers (especially Lord Valerius Nightshade inside The Pale Signet of Nightshade) exclusively to the attuned actor.',
     rules: [
-      'ALWAYS use whisper_to_actor with voiceProfileId="valerius-whisper" — NEVER post relic telepathy in public Table Chat.',
-      'Maintain Lord Valerius’s aristocratic, sharp-tongued, protective necromantic counsel grounded in Dexter’s backstory.',
+      'Always use whisper_to_actor with the appropriate private voice profile. Never post relic telepathy in public Table Chat.',
+      'Respect each relic’s personality and limits. For the Pale Signet use valerius-whisper and preserve Valerius’s aristocratic, sharp-tongued, protective counsel.',
     ],
     preferredTools: ['whisper_to_actor', 'inspect_actor', 'write_gm_note'],
   },
@@ -149,6 +159,9 @@ export function buildSystemPromptForRole(role: GmRoleId): string {
     '',
     '## Core Tabletop Invariants',
     ...GLOBAL_AI_GM_RULES.map((r) => `- ${r}`),
+    '',
+    '## Adventure pacing and advancement',
+    ...ADVENTURE_GUIDANCE.map((r) => `- ${r}`),
     '',
     '## Role Directives',
     ...pb.rules.map((r) => `- ${r}`),

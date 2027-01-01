@@ -194,7 +194,6 @@ export class Pf1eCompendiumService implements Pf1eCompendiumPort {
   }
 
   searchFts(query: string, filters: CompendiumSearchFilters = {}): Pf1eCompendiumRuleRow[] {
-    if (!this.sidecar) return [];
     const limit = Math.min(100, Math.max(1, filters.limit ?? 20));
     const safeFts = toSafeFtsQuery(query);
 
@@ -219,6 +218,18 @@ export class Pf1eCompendiumService implements Pf1eCompendiumPort {
     } else if (spellClass) {
       whereClauses.push("r.subcategory = 'all-spells'");
     }
+    if (filters.sourceBook) {
+      whereClauses.push('lower(r.source_book) LIKE ?');
+      params.push(`%${filters.sourceBook.toLowerCase()}%`);
+    }
+    // Custom spells may only list class levels in the HTML. Use the parsed
+    // class filter below instead of the sidecar's summary shortcut.
+    const customWhere = ['r.title = ? COLLATE NOCASE', ...whereClauses].join(' AND ');
+    const custom = this.campaignDb.sqlite
+      .prepare(
+        `SELECT 0 AS id, r.* FROM custom_compendium_entries r WHERE ${customWhere} ORDER BY r.slug`,
+      )
+      .all(query.trim(), ...params) as RawRuleRow[];
     if (spellClass && spellLevelFilter !== undefined) {
       const keys = SPELL_CLASS_ALIASES[spellClass] ?? [spellClass];
       const likeParts = keys.map(() => 'lower(r.summary) LIKE ?');
@@ -226,10 +237,6 @@ export class Pf1eCompendiumService implements Pf1eCompendiumPort {
       for (const k of keys) {
         params.push(`%${k} ${spellLevelFilter}%`);
       }
-    }
-    if (filters.sourceBook) {
-      whereClauses.push('lower(r.source_book) LIKE ?');
-      params.push(`%${filters.sourceBook.toLowerCase()}%`);
     }
 
     const fetchLimit =
@@ -239,7 +246,9 @@ export class Pf1eCompendiumService implements Pf1eCompendiumPort {
           ? Math.max(limit * 12, 120)
           : limit * 2;
     let rows: RawRuleRow[];
-    if (safeFts) {
+    if (!this.sidecar) {
+      rows = [];
+    } else if (safeFts) {
       const normalized = query.trim().toLowerCase();
       const extraWhere = whereClauses.length > 0 ? `AND ${whereClauses.join(' AND ')}` : '';
       const sql = `
@@ -279,7 +288,8 @@ export class Pf1eCompendiumService implements Pf1eCompendiumPort {
       rows = this.sidecar.prepare(sql).all(...params, fetchLimit) as RawRuleRow[];
     }
 
-    let mapped = rows.map(mapRuleRow);
+    const customSlugs = new Set(custom.map((row) => row.slug));
+    let mapped = [...custom, ...rows.filter((row) => !customSlugs.has(row.slug))].map(mapRuleRow);
 
     if (spellClass) {
       const seenTitles = new Set<string>();

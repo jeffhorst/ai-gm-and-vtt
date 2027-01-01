@@ -13,6 +13,7 @@ import {
   pixelToGridCell,
   resolvePf1eLightAtPoint,
 } from '@aigm/rules-pf1e';
+import { ADVENTURE_GUIDANCE } from './playbooks.js';
 
 export interface PlayerActionItem {
   readonly id: string;
@@ -503,13 +504,17 @@ export function buildLiveSceneSnapshot(params: {
     pendingRollRequests,
     ...(includeGmSecrets
       ? {
-          standingInstructions: Object.values(state.journals)
-            .filter(
-              (entry) =>
-                entry.visibility === 'gm_only' &&
-                entry.title.startsWith('Standing GM instructions:'),
-            )
-            .map((entry) => entry.content),
+          standingInstructions: [
+            ...ADVENTURE_GUIDANCE,
+            ...Object.values(state.journals)
+              .filter(
+                (entry) =>
+                  entry.visibility === 'gm_only' &&
+                  (entry.title.startsWith('Standing GM instructions:') ||
+                    entry.title.startsWith('Standing GM Reminder — ')),
+              )
+              .map((entry) => entry.content),
+          ],
         }
       : {}),
     recentMessages,
