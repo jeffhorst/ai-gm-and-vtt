@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
@@ -54,6 +55,29 @@ async function launch() {
       probe.once('error', fail);
       probe.listen(port, address, () => probe.close(done));
     });
+  }
+  // A long-running desktop app can predate the user's Windows key setting.
+  // Never import that key for shared servers or a custom provider endpoint.
+  if (
+    process.platform === 'win32' &&
+    (process.env.VTT_MODE ?? 'solo') === 'solo' &&
+    ['127.0.0.1', '::1', 'localhost'].includes(host) &&
+    process.env.OPENAI_API_KEY === undefined &&
+    process.env.OPENAI_BASE_URL === undefined &&
+    process.env.SystemRoot
+  ) {
+    const result = spawnSync(
+      resolve(process.env.SystemRoot, 'System32/WindowsPowerShell/v1.0/powershell.exe'),
+      [
+        '-NoProfile',
+        '-NonInteractive',
+        '-Command',
+        "[Environment]::GetEnvironmentVariable('OPENAI_API_KEY','User')",
+      ],
+      { encoding: 'utf8', windowsHide: true, timeout: 3000 },
+    );
+    if (result.status === 0 && result.stdout.trim())
+      process.env.OPENAI_API_KEY = result.stdout.trim();
   }
   api = await listen(false);
   const target = `http://${host === '::1' ? '[::1]' : ['0.0.0.0', '::'].includes(host) ? '127.0.0.1' : host}:${ports.api}`;

@@ -1,0 +1,35 @@
+import Fastify from 'fastify';
+import { expect, it, vi } from 'vitest';
+import { registerTtsRoutes } from './tts-routes.js';
+
+it('distinguishes a configured key from exhausted credits without exposing provider messages', async () => {
+  const app = Fastify();
+  try {
+    vi.stubEnv('OPENAI_API_KEY', 'test-key');
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(
+        Response.json(
+          {
+            error: { code: 'credit_balance_exhausted', message: 'private provider details' },
+          },
+          { status: 429 },
+        ),
+      ),
+    );
+    registerTtsRoutes(app);
+    expect((await app.inject('/api/tts/status')).json().openaiAvailable).toBe(true);
+    const result = await app.inject({
+      method: 'POST',
+      url: '/api/tts/speak',
+      payload: { provider: 'openai', text: 'Testing the narrator.' },
+    });
+    expect(result.statusCode).toBe(502);
+    expect(result.json().error).toContain('API credits exhausted');
+    expect(result.body).not.toContain('private provider details');
+  } finally {
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+    await app.close();
+  }
+});

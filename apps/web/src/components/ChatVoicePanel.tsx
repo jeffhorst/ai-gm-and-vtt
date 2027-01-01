@@ -281,7 +281,7 @@ export function ChatVoicePanel(props: ChatVoicePanelProps) {
                     Gemini Neural {ttsStatus?.geminiAvailable ? '✓ Ready' : '(Needs Key)'}
                   </option>
                   <option value="openai">
-                    OpenAI Neural {ttsStatus?.openaiAvailable ? '✓ Ready' : '(Needs Key)'}
+                    OpenAI Neural {ttsStatus?.openaiAvailable ? '(Key configured)' : '(Needs Key)'}
                   </option>
                   <option value="browser">Browser Natural (Free)</option>
                 </select>

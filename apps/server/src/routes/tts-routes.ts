@@ -214,8 +214,14 @@ async function synthesizeOpenAi(params: {
   });
 
   if (!res.ok) {
-    const errText = await res.text().catch(() => '');
-    throw new Error(`OpenAI TTS error (HTTP ${res.status}): ${errText.slice(0, 180)}`);
+    // Provider error messages can echo credentials. Expose only a diagnostic code.
+    const body = (await res.json().catch(() => null)) as { error?: { code?: string } } | null;
+    const code = body?.error?.code;
+    if (code === 'credit_balance_exhausted') {
+      throw new Error('OpenAI API credits exhausted. Check your API billing balance.');
+    }
+    if (res.status === 401) throw new Error('OpenAI rejected the API key.');
+    throw new Error(`OpenAI TTS error (HTTP ${res.status})`);
   }
 
   const arr = await res.arrayBuffer();
